@@ -1,24 +1,17 @@
 # MGK Perps
 
-**A fully on-chain perpetual futures exchange on Solana — fair, fast, and transparent.**
+**Perpetual futures on Solana where market makers and takers compete on price, not speed.**
 
-MGK Perps is a permissionless perpetual futures DEX that runs entirely on Solana's runtime. Orders are matched through a **Dual Flow Batch Auction (DFBA)** — the same mechanism used by leading MEV-resistant protocols — ensuring fair price discovery without submission-time advantage. No centralized sequencer, no off-chain matching. Every trade, every liquidation, every funding payment happens on-chain.
+On a continuous order book, orders match by arrival time, so every price move becomes a race. Makers quoting stale prices get picked off by faster bots, so they quote wider and thinner, and every trader pays for it (Budish, Cramton & Shim, 2015).
 
-> **⚠️ EDUCATIONAL USE ONLY**
->
-> This code is provided for educational and research purposes only. It has not been audited for production use and should not be deployed to handle real funds. Use at your own risk.
+MGK Perps implements Jump Crypto's [Dual Flow Batch Auction](https://jumpcrypto.com/resources/dual-flow-batch-auction) (DFBA) fully on-chain. Orders collect for a short window, then each batch runs two auctions: maker bids against taker sells, and maker asks against taker buys. Each auction clears at the price that maximizes volume, and everyone filled in it gets that price. Fills go by price, then pro rata by size, so makers win flow by quoting more size, not by sending first. Matching, settlement and liquidation all run in three Pinocchio programs, with no off-chain matcher or sequencer.
 
----
+- **Live on devnet:** [mgkprotocol.vercel.app](https://mgkprotocol.vercel.app) (SOL-PERP, SOL collateral)
+- **Built for:** market makers who get picked off on continuous books
 
-## Why We Built This
+- **Program IDs:** [`programs/common/src/program_ids.rs`](programs/common/src/program_ids.rs) (perps-core, perps-matcher, oracle); devnet accounts are in [`deployments/devnet.json`](deployments/devnet.json)
 
-Existing on-chain perps suffer from three problems:
-
-1. **Unfair ordering** — first-to-submit wins, creating a latency race that favors insiders and HFT bots
-2. **Centralized matching** — most "DEXes" match orders off-chain, inheriting the trust assumptions of a CEX
-3. **MEV extraction** — sandwich attacks and frontrunning extract value from regular traders
-
-MGK Perps solves all three. The DFBA mechanism batches orders within a time window, shuffles them deterministically, and clears at a uniform price. The result: **no one can profit from being faster**, and **no one can frontrun your trade**.
+> **⚠️ Unaudited.** This code has not been audited and runs on devnet only. Do not use it with real funds.
 
 ---
 
@@ -26,23 +19,23 @@ MGK Perps solves all three. The DFBA mechanism batches orders within a time wind
 
 ```bash
 # Clone the repo
-git clone https://github.com/mangekyou-labs/mgk-solana.git
-cd mgk-solana
+git clone https://github.com/mangekyou-labs/mgk-protocol.git
+cd mgk-protocol
 
 # Run all tests
 cargo test --all-features
 
 # Run per-crate tests
-cargo test -p mgk-common        # 42 tests — shared types, math, validation
-cargo test -p mgk-oracle         # 5 tests  — fallback price oracle
-cargo test -p mgk-perps-core     # 19 tests — custody, batch lifecycle, positions
-cargo test -p mgk-perps-matcher  # 59 tests — DFBA matching engine
+cargo test -p mgk-common         # shared types, math, validation
+cargo test -p mgk-oracle         # price oracle
+cargo test -p mgk-perps-core     # custody, batch lifecycle, positions
+cargo test -p mgk-perps-matcher  # DFBA matching engine
 
 # Lint (warnings are hard errors in CI)
 cargo clippy --all-targets --all-features -- -D warnings
 
 # Build for Solana BPF (deployable)
-cargo build-sbf
+cargo build-sbf --tools-version v1.52
 ```
 
 ---
@@ -71,7 +64,7 @@ The `mgk-frontend/` directory contains a Next.js trading UI. See [`mgk-frontend/
 
 ### Keeper / Indexer
 
-The indexer and keeper bot live in `mgk-frontend/apps/indexer/`. The keeper cranks the batch lifecycle: `CloseCollecting → ClearBatch → SettleBatch`.
+The indexer and keeper bot live in `mgk-frontend/apps/indexer/`. The keeper cranks the batch lifecycle: `CloseCommitting → ClearBatch → SettleBatch`.
 
 ---
 
@@ -82,8 +75,8 @@ Three on-chain programs + one shared library, all built with [Pinocchio](https:/
 | Program | Crate | Role |
 |---|---|---|
 | **Perps Core** | `mgk-perps-core` | Portfolio custody, batch lifecycle, mark price, liquidation |
-| **Matcher** | `mgk-perps-matcher` | DFBA dual auction, order book, self-trade prevention |
-| **Oracle** | `mgk-oracle` | Fallback price feed (admin-pushed, auto-activates on Pyth staleness) |
+| **Matcher** | `mgk-perps-matcher` | DFBA dual auctions, resting order book, self-trade prevention |
+| **Oracle** | `mgk-oracle` | Admin-pushed price feed |
 | **Common** | `mgk-common` | Shared types, math, account validation, error codes |
 
 ### Batch Lifecycle
@@ -99,11 +92,11 @@ Orders are posted during **Collecting**, matched at a uniform price during **Cle
 
 ### Key Design Decisions
 
-- **DFBA over commit-reveal** — eliminates submission-time advantage; Jump Crypto's dual auction paper
-- **Deterministic clearing** — Fisher-Yates shuffle seeded by slot; no randomness bias
-- **Structural priority** — cancels → post-only → regular; self-trade prevention
-- **Persistent order book** — GTC orders survive across batches; no re-submission needed
-- **Cross-margin** — single portfolio per user; positions offset across instruments
+- **Two auctions per batch** — maker bids clear against taker sells and maker asks against taker buys, each at its own volume-maximizing uniform price ([Jump Crypto's DFBA](https://jumpcrypto.com/resources/dual-flow-batch-auction))
+- **Price, then size** — fills at the clearing price are allocated pro rata by size, not by arrival time
+- **Limit protection** — an order never fills worse than its limit price
+- **Self-trade prevention** — a portfolio's own resting orders are cancelled rather than matched against it
+- **Persistent order book** — unfilled orders rest across batches; no re-submission needed
 
 ---
 
@@ -111,7 +104,7 @@ Orders are posted during **Collecting**, matched at a uniform price during **Cle
 
 ```bash
 # BPF targets (deployable to Solana)
-cargo build-sbf
+cargo build-sbf --tools-version v1.52
 
 # Native (for development and tests)
 cargo build --lib --all
@@ -129,13 +122,14 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-features
 
 # Per-crate
-cargo test -p mgk-perps-matcher   # 59 tests
-cargo test -p mgk-perps-core      # 19 tests
-cargo test -p mgk-oracle           # 5 tests
-cargo test -p mgk-common           # 42 tests
-```
+cargo test -p mgk-perps-matcher
+cargo test -p mgk-perps-core
+cargo test -p mgk-oracle
+cargo test -p mgk-common
 
-**Coverage:** 125 tests across 4 crates. BPF e2e tests for dual fill and one-sided liquidation pause.
+# SBF lifecycle suite (needs the build-sbf output)
+BPF_OUT_DIR="$PWD/target/deploy" cargo test -p mgk-perps-core --test lifecycle --features host-hash
+```
 
 ---
 
@@ -164,7 +158,7 @@ cargo test -p mgk-common           # 42 tests
 ## Technology Stack
 
 - **Language:** Rust (`no_std`, zero allocations)
-- **Framework:** [Pinocchio](https://github.com/anza-xyz/pinocchio) v0.9.2
+- **Framework:** [Pinocchio](https://github.com/anza-xyz/pinocchio)
 - **Platform:** Solana BPF
 - **Frontend:** Next.js + TypeScript (`mgk-frontend/`)
 - **SDK:** `@mgk/sdk` — TypeScript client for on-chain instructions
@@ -175,6 +169,3 @@ cargo test -p mgk-common           # 42 tests
 
 Apache-2.0
 
----
-
-**Status:** 125 tests passing ✅ | DFBA matching engine complete ✅ | M9 hardening in progress

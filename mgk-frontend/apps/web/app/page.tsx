@@ -3,8 +3,8 @@ import Link from 'next/link';
 import { Logo } from '@/components/common/Logo';
 
 export const metadata: Metadata = {
-  title: 'mgk — Demo maintenance',
-  description: 'The MGK devnet demo is being rebuilt. Earlier devnet balances were not carried over.',
+  title: 'mgk — On-chain perps',
+  description: 'SOL-PERP on Solana devnet, matched in dual-flow batch auctions (DFBA) so makers and takers compete on price, not speed.',
 };
 
 const STEPS = [
