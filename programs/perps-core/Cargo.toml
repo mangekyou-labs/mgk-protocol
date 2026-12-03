@@ -28,6 +28,7 @@ solana-program-test.workspace = true
 solana-sdk.workspace = true
 tokio.workspace = true
 mgk-perps-matcher = { path = "../perps-matcher" }
+litesvm = "0.7.1"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

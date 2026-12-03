@@ -73,8 +73,8 @@ jobs:
         run: |
           cargo build-sbf --tools-version v1.52
           node tools/runtime/candidate.js target/deploy "$MGK_CANDIDATE_MANIFEST"
-      - name: Perps-core lifecycle tests on the built SBF programs
-        run: BPF_OUT_DIR="$PWD/target/deploy" cargo test -p mgk-perps-core --test lifecycle --features host-hash
+      - name: Perps-core lifecycle and LiteSVM failure-mode tests on the built SBF programs
+        run: BPF_OUT_DIR="$PWD/target/deploy" cargo test -p mgk-perps-core --test lifecycle --test failure_modes --features host-hash
       - name: Harness contract tests
         run: node --test tools/runtime/harness.test.js tools/runtime/invariants.test.js tools/runtime/audit.test.js tools/runtime/rpc.test.js tools/oracle-confidence.test.js tools/gate/report.test.js tools/gate/latency.test.js tools/gate/soak.test.js
       - name: Signed runtime lifecycle and independent model assertions
