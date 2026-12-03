@@ -2102,7 +2102,6 @@ async fn test_e2e_settle_creates_next_batch_pda() {
 
 /// E2E: CancelAllRestingOrders clears the book.
 #[tokio::test]
-#[ignore = "CU exhaustion: matcher book_collect exceeds 200k CU in program-test 2.1"]
 async fn test_e2e_cancel_all_resting_orders() {
     if std::env::var("BPF_OUT_DIR").is_err() && std::env::var("SBF_OUT_DIR").is_err() {
         eprintln!("skipping: set BPF_OUT_DIR");
@@ -2255,7 +2254,7 @@ async fn test_e2e_cancel_all_resting_orders() {
                 AccountMeta::new(pdas.registry, false),
                 AccountMeta::new_readonly(pdas.instrument, false),
             ],
-            data: with_disc(7, build_clear_batch_data(0, 1, 1)),
+            data: with_disc(7, build_clear_batch_data(0, 1, 0)),
         },
         &[],
         1_400_000,
@@ -2305,6 +2304,7 @@ async fn test_e2e_cancel_all_resting_orders() {
                 AccountMeta::new(maker.pubkey(), true),
                 AccountMeta::new_readonly(MATCHER_ID, false),
                 AccountMeta::new(pdas.book, false),
+                AccountMeta::new_readonly(pdas.registry, false),
             ],
             data: with_disc(13, build_cancel_all_resting_data(1)),
         },
@@ -2328,7 +2328,6 @@ async fn test_e2e_cancel_all_resting_orders() {
 
 /// E2E: DFBA resting across batch with is_maker preserved.
 #[tokio::test]
-#[ignore = "CU exhaustion: matcher book_collect exceeds 200k CU in program-test 2.1"]
 async fn test_e2e_resting_across_batch() {
     if std::env::var("BPF_OUT_DIR").is_err() && std::env::var("SBF_OUT_DIR").is_err() {
         eprintln!("skipping test_e2e_resting_across_batch: set BPF_OUT_DIR");
@@ -2471,12 +2470,12 @@ async fn test_e2e_resting_across_batch() {
     top_up_fund(&mut ctx, &pdas, FUND_TOP_UP).await;
 
     // Post orders: maker buy@100k+98k, taker sell@99k
-    let pi = |u: &Keypair, p: Pubkey, s: u8, m: bool, pr: i64| Instruction {
+    let pi = |u: &Keypair, p: Pubkey, b: Pubkey, s: u8, m: bool, pr: i64| Instruction {
         program_id: CORE_ID,
         accounts: vec![
             AccountMeta::new(p, false),
             AccountMeta::new(u.pubkey(), true),
-            AccountMeta::new(maker_pdas.batch, false),
+            AccountMeta::new(b, false),
             AccountMeta::new_readonly(pdas.registry, false),
             AccountMeta::new(pdas.book, false),
             AccountMeta::new_readonly(MATCHER_ID, false),
@@ -2491,21 +2490,21 @@ async fn test_e2e_resting_across_batch() {
     };
     submit(
         &mut ctx,
-        pi(&maker, maker_pdas.portfolio, SIDE_BUY, true, 100_000),
+        pi(&maker, maker_pdas.portfolio, maker_pdas.batch, SIDE_BUY, true, 100_000),
         &[&maker],
     )
     .await
     .unwrap();
     submit(
         &mut ctx,
-        pi(&maker, maker_pdas.portfolio, SIDE_BUY, true, 98_000),
+        pi(&maker, maker_pdas.portfolio, maker_pdas.batch, SIDE_BUY, true, 98_000),
         &[&maker],
     )
     .await
     .unwrap();
     submit(
         &mut ctx,
-        pi(&taker_0, taker0_pdas.portfolio, SIDE_SELL, false, 99_000),
+        pi(&taker_0, taker0_pdas.portfolio, maker_pdas.batch, SIDE_SELL, false, 99_000),
         &[&taker_0],
     )
     .await
@@ -2538,7 +2537,7 @@ async fn test_e2e_resting_across_batch() {
                 AccountMeta::new(pdas.registry, false),
                 AccountMeta::new_readonly(pdas.instrument, false),
             ],
-            data: with_disc(7, build_clear_batch_data(0, 1, 2)),
+            data: with_disc(7, build_clear_batch_data(0, 1, 0)),
         },
         &[],
         1_400_000,
@@ -2551,13 +2550,13 @@ async fn test_e2e_resting_across_batch() {
             program_id: CORE_ID,
             accounts: vec![
                 AccountMeta::new(maker_pdas.batch, false),
-                AccountMeta::new_readonly(pdas.registry, false),
-                AccountMeta::new(pdas.instrument, false),
-                AccountMeta::new(results_0_pda, false),
+                AccountMeta::new(pdas.registry, false),
                 AccountMeta::new(pdas.vault, false),
-                AccountMeta::new_readonly(MATCHER_ID, false),
+                AccountMeta::new(results_0_pda, false),
+                AccountMeta::new(pdas.instrument, false),
                 AccountMeta::new(pdas.book, false),
                 AccountMeta::new_readonly(oracle, false),
+                AccountMeta::new_readonly(MATCHER_ID, false),
                 AccountMeta::new(maker_pdas.portfolio, false),
                 AccountMeta::new(taker0_pdas.portfolio, false),
                 AccountMeta::new(batch_1_pda, false),
@@ -2591,7 +2590,7 @@ async fn test_e2e_resting_across_batch() {
     // Batch 1: taker 1 sells@97k -> crosses resting buy@98k
     submit(
         &mut ctx,
-        pi(&taker_1, taker1_pdas.portfolio, SIDE_SELL, false, 97_000),
+        pi(&taker_1, taker1_pdas.portfolio, batch_1_pda, SIDE_SELL, false, 97_000),
         &[&taker_1],
     )
     .await
@@ -2624,7 +2623,7 @@ async fn test_e2e_resting_across_batch() {
                 AccountMeta::new(pdas.registry, false),
                 AccountMeta::new_readonly(pdas.instrument, false),
             ],
-            data: with_disc(7, build_clear_batch_data(0, 1, 1)),
+            data: with_disc(7, build_clear_batch_data(0, 1, 0)),
         },
         &[],
         1_400_000,
@@ -2639,7 +2638,7 @@ async fn test_e2e_resting_across_batch() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(b1.data[B_STATUS], 2, "batch 1 Clearing");
+    assert_eq!(b1.data[B_STATUS], 4, "batch 1 Cleared");
     let r1 = ctx
         .banks_client
         .get_account(results_1_pda)
@@ -2670,7 +2669,6 @@ async fn test_e2e_resting_across_batch() {
 /// Scenario: user posts maker-buy@100_000 and taker-sell@100_000.
 /// The DFBA self-trade filter should exclude the fill.
 #[tokio::test]
-#[ignore = "CU exhaustion: matcher book_collect exceeds 200k CU in program-test 2.1"]
 async fn test_e2e_self_trade_no_fill() {
     if std::env::var("BPF_OUT_DIR").is_err() && std::env::var("SBF_OUT_DIR").is_err() {
         eprintln!("skipping test_e2e_self_trade_no_fill: set BPF_OUT_DIR");
@@ -2832,7 +2830,7 @@ async fn test_e2e_self_trade_no_fill() {
                 AccountMeta::new(pdas.registry, false),
                 AccountMeta::new_readonly(pdas.instrument, false),
             ],
-            data: with_disc(7, build_clear_batch_data(0, 1, 1)),
+            data: with_disc(7, build_clear_batch_data(0, 1, 0)),
         },
         &[],
         1_400_000,
@@ -2845,13 +2843,13 @@ async fn test_e2e_self_trade_no_fill() {
             program_id: CORE_ID,
             accounts: vec![
                 AccountMeta::new(user_pdas.batch, false),
-                AccountMeta::new_readonly(pdas.registry, false),
-                AccountMeta::new(pdas.instrument, false),
-                AccountMeta::new(results_pda, false),
+                AccountMeta::new(pdas.registry, false),
                 AccountMeta::new(pdas.vault, false),
-                AccountMeta::new_readonly(MATCHER_ID, false),
+                AccountMeta::new(results_pda, false),
+                AccountMeta::new(pdas.instrument, false),
                 AccountMeta::new(pdas.book, false),
                 AccountMeta::new_readonly(oracle, false),
+                AccountMeta::new_readonly(MATCHER_ID, false),
                 AccountMeta::new(user_pdas.portfolio, false),
                 AccountMeta::new(batch_1_pda, false),
             ],
@@ -2885,7 +2883,6 @@ async fn test_e2e_self_trade_no_fill() {
 /// E2E: DFBA cancel resting between batches (T9.5.5d).
 /// Scenario: maker posts buy@98k, batch settles (no taker), maker cancels resting order.
 #[tokio::test]
-#[ignore = "CU exhaustion: matcher book_collect exceeds 200k CU in program-test 2.1"]
 async fn test_e2e_cancel_resting_between_batches() {
     if std::env::var("BPF_OUT_DIR").is_err() && std::env::var("SBF_OUT_DIR").is_err() {
         eprintln!("skipping test_e2e_cancel_resting_between_batches: set BPF_OUT_DIR");
@@ -3043,7 +3040,7 @@ async fn test_e2e_cancel_resting_between_batches() {
                 AccountMeta::new(pdas.registry, false),
                 AccountMeta::new_readonly(pdas.instrument, false),
             ],
-            data: with_disc(7, build_clear_batch_data(0, 1, 1)),
+            data: with_disc(7, build_clear_batch_data(0, 1, 0)),
         },
         &[],
         1_400_000,
@@ -3056,13 +3053,13 @@ async fn test_e2e_cancel_resting_between_batches() {
             program_id: CORE_ID,
             accounts: vec![
                 AccountMeta::new(maker_pdas.batch, false),
-                AccountMeta::new_readonly(pdas.registry, false),
-                AccountMeta::new(pdas.instrument, false),
-                AccountMeta::new(results_0_pda, false),
+                AccountMeta::new(pdas.registry, false),
                 AccountMeta::new(pdas.vault, false),
-                AccountMeta::new_readonly(MATCHER_ID, false),
+                AccountMeta::new(results_0_pda, false),
+                AccountMeta::new(pdas.instrument, false),
                 AccountMeta::new(pdas.book, false),
                 AccountMeta::new_readonly(oracle, false),
+                AccountMeta::new_readonly(MATCHER_ID, false),
                 AccountMeta::new(maker_pdas.portfolio, false),
                 AccountMeta::new(batch_1_pda, false),
             ],
@@ -3095,6 +3092,7 @@ async fn test_e2e_cancel_resting_between_batches() {
                 AccountMeta::new(maker.pubkey(), true),
                 AccountMeta::new_readonly(MATCHER_ID, false),
                 AccountMeta::new(pdas.book, false),
+                AccountMeta::new_readonly(pdas.registry, false),
             ],
             data: with_disc(13, build_cancel_all_resting_data(1)),
         },

@@ -1679,6 +1679,7 @@ fn process_create_batch_inner(
 /// - indices 3..3+num_books: writable Book accounts (one per instrument the
 ///   user has resting orders on; each is matcher-owned, derived as
 ///   `["book", instrument_id_le]`)
+/// - index 3+num_books: Registry (the matcher CPI authority)
 ///
 /// Dispatches a `CancelAll` (disc 4) CPI to the matcher program for each
 /// book, carrying the user's pubkey as payload. The matcher removes every
