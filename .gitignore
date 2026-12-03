@@ -104,3 +104,6 @@ oracle-keypair*.json
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Grant materials stay private; never commit them.
+*grant-proposal*
