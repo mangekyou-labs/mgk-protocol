@@ -5,16 +5,20 @@ const { join } = require("node:path");
 // Runs the oracle, keeper and maker loops in one process tree so they cost one
 // Render free web service's instance-hours instead of three.
 const BOTS = [
-  { name: "oracle", script: "ops-oracle.js", rpcEnv: "ORACLE_RPC_URL" },
-  { name: "keeper", script: "ops-keeper.js", rpcEnv: "KEEPER_RPC_URL" },
-  { name: "maker", script: "maker-worker-cli.js", rpcEnv: "MAKER_RPC_URL" },
+  { name: "oracle", script: "ops-oracle.js", rpcEnv: "ORACLE_RPC_URL", keypairEnv: "ORACLE_AUTHORITY_KEYPAIR" },
+  { name: "keeper", script: "ops-keeper.js", rpcEnv: "KEEPER_RPC_URL", keypairEnv: "KEEPER_KEYPAIR" },
+  { name: "maker", script: "maker-worker-cli.js", rpcEnv: "MAKER_RPC_URL", keypairEnv: "MAKER_KEYPAIR" },
 ];
 
-// Children never host HTTP (no PORT) and see only their own RPC URL.
+// Children never host HTTP (no PORT) and see only their own RPC URL and keypair;
+// the maker refuses to start if another bot's keypair is set.
 function childEnv(env, bot) {
   const out = { ...env, RPC_URL: env[bot.rpcEnv] || env.RPC_URL };
   delete out.PORT;
-  for (const b of BOTS) delete out[b.rpcEnv];
+  for (const b of BOTS) {
+    delete out[b.rpcEnv];
+    if (b !== bot) delete out[b.keypairEnv];
+  }
   return out;
 }
 

@@ -55,6 +55,19 @@ test("runs each bot in its own loop with its own RPC URL and no PORT", () => {
   assert.equal(byScript["ops-keeper.js"].env.RPC_URL, "https://shared");
 });
 
+test("gives each bot only its own keypair", () => {
+  const { latest } = harness({
+    ORACLE_AUTHORITY_KEYPAIR: "/s/oracle.json",
+    KEEPER_KEYPAIR: "/s/keeper.json",
+    MAKER_KEYPAIR: "/s/maker.json",
+  });
+  const keys = (script) =>
+    ["ORACLE_AUTHORITY_KEYPAIR", "KEEPER_KEYPAIR", "MAKER_KEYPAIR"].filter((k) => latest(script).env[k]);
+  assert.deepEqual(keys("ops-oracle.js"), ["ORACLE_AUTHORITY_KEYPAIR"]);
+  assert.deepEqual(keys("ops-keeper.js"), ["KEEPER_KEYPAIR"]);
+  assert.deepEqual(keys("maker-worker-cli.js"), ["MAKER_KEYPAIR"]);
+});
+
 test("restarts a bot that exits, backing off while it keeps crashing", () => {
   const { advance, latest } = harness();
   const first = latest("ops-oracle.js");
