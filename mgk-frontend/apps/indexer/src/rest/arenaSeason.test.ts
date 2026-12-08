@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import { PublicKey } from '@solana/web3.js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createStore, type Store } from '../store.js';
-import { WEEK } from '../arena/weekly.js';
+import { WEEK } from '../arena/constants.js';
 import type { SyncerRuntimeHealth } from '../syncer.js';
 import { arenaRoutes } from './arena.js';
 

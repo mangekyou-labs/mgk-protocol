@@ -1,9 +1,7 @@
 import bs58 from 'bs58';
 import type { VerifiedFill } from '../fillHistory.js';
+import { DAY, RAW_PER_USD, WEEK, rawToUsd } from './constants.js';
 
-const DAY = 86_400;
-export const WEEK = 7 * DAY;
-const RAW_NOTIONAL_PER_USD = 1e12;
 const MULTIPLIER_SCALE = 10;
 const MAKER_WEIGHT = 15n;
 const TAKER_WEIGHT = 10n;
@@ -11,7 +9,7 @@ const BASE_MULTIPLIER = 10;
 const MAX_MULTIPLIER = 15;
 const REFERRER_SHARE = 0.1;
 const REFEREE_BONUS = 0.05;
-const BONUS_THRESHOLD = 1_000n * BigInt(RAW_NOTIONAL_PER_USD);
+const BONUS_THRESHOLD = 1_000n * BigInt(RAW_PER_USD);
 
 export interface ArenaSeason {
   start: number;
@@ -159,7 +157,7 @@ export function scoreWeekly(
         rank: 0,
         wallet: row.wallet,
         portfolio: row.portfolio,
-        notional: Number(row.notional) / RAW_NOTIONAL_PER_USD,
+        notional: rawToUsd(row.notional),
         points: potSharePoints + refereeBonus + referralShare,
         potSharePoints,
         streak: idleDays <= ALIVE_IDLE_DAYS ? row.days : 0,

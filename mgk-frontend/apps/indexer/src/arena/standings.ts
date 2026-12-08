@@ -2,12 +2,11 @@ import bs58 from 'bs58';
 import type { Store } from '../store.js';
 import type { SyncerRuntimeHealth } from '../syncer.js';
 import { scoreSeason } from './season.js';
-import { scoreWeekly, WEEK, type ArenaSeason } from './weekly.js';
+import { FILL_UNIT, WEEK } from './constants.js';
+import { scoreWeekly, type ArenaSeason } from './weekly.js';
 
 const FRESH_FOR_MS = 120_000;
 const RECENT_FILLS = 20;
-/** Fill prices and quantities are fixed-point with six decimals. */
-const FILL_UNIT = 1e6;
 
 export function readArenaSeason(season: ArenaSeason, nowMs: number) {
   const week = Math.floor((nowMs / 1000 - season.start) / WEEK) + 1;

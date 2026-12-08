@@ -1,9 +1,8 @@
 import bs58 from 'bs58';
 import type { Liquidation } from '../arenaAttribution.js';
 import type { SettlementGap, VerifiedFill } from '../fillHistory.js';
-import { WEEK, type ArenaSeason, type WeeklyRow } from './weekly.js';
-
-const RAW_PER_USD = 1e12;
+import { FILL_UNIT, WEEK, rawToUsd } from './constants.js';
+import type { ArenaSeason, WeeklyRow } from './weekly.js';
 
 export type UnavailableReason = 'opening-inventory' | 'opening-price' | 'takeover';
 
@@ -60,7 +59,7 @@ function lastClearing(fills: readonly VerifiedFill[], from: number, to: number) 
 }
 
 const asReference = (fill: VerifiedFill | null): ClearingReference | null =>
-  fill ? { price: fill.price / 1e6, blockTime: fill.block_time } : null;
+  fill ? { price: fill.price / FILL_UNIT, blockTime: fill.block_time } : null;
 
 export function scoreSeason({ config, fills, portfolioCreations, liquidations, gaps, capturedFromSlot, throughTime, weeklyRows, streaks }: Inputs) {
   const end = config.start + config.weeks * WEEK;
@@ -145,8 +144,8 @@ export function scoreSeason({ config, fills, portfolioCreations, liquidations, g
     }
     const mark = BigInt(valuation.price);
     const unrealized = qty === 0n ? 0n : qty > 0n ? qty * mark - cost : cost - abs(qty) * mark;
-    const seasonPnl = Number(realized + unrealized) / RAW_PER_USD;
-    const usdNotional = Number(notional) / RAW_PER_USD;
+    const seasonPnl = rawToUsd(realized + unrealized);
+    const usdNotional = rawToUsd(notional);
     traders.push({ ...base, status: 'ranked', reason: null, seasonPnl, notional: usdNotional,
       arenaScore: seasonPnl * usdNotional ** 0.25 });
   }
