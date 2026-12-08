@@ -34,7 +34,7 @@ The indexer health response should expose:
 
 - process readiness and SQLite writeability;
 - current RPC slot, last indexed slot, and lag;
-- live subscription status for core and matcher;
+- live subscription status for core (the only log subscription; matcher activity arrives in core transactions);
 - backfill cursor and last successful reconciliation;
 - current batch ID/status and last successful Close/Clear/Settle signatures.
 

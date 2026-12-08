@@ -23,7 +23,7 @@ export interface IndexerHealthResponse {
   slotLag: number | null;
   lastSuccessfulSyncAt: number | null;
   lastSyncErrorAt: number | null;
-  subscriptions: { core: boolean; matcher: boolean };
+  subscriptions: { core: boolean };
   lastBatch: { batchId: number; phase: number; ts: number } | null;
   lastReconciledSlot: number | null;
   lastSuccessfulPollAt: number | null;

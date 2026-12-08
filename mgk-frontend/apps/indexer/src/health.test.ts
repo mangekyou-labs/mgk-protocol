@@ -10,7 +10,7 @@ describe('health classification', () => {
     processedThroughSlot: 1000,
     lastSuccessfulSyncAt: Date.now() - 2000, // 2s ago
     lastSyncErrorAt: null,
-    subscriptions: { core: true, matcher: true },
+    subscriptions: { core: true },
     lastHeartbeat: Date.now() - 1000, // 1s ago
     lastBatch: { batchId: 1, phase: 0, ts: Date.now() },
     now: Date.now(),
@@ -45,15 +45,10 @@ describe('health classification', () => {
     expect(classifyHealth({ ...baseHealthyParams, rpcSlot: 1050, processedThroughSlot: 1000 })).toBe('degraded');
   });
 
-  it('classifies degraded when a subscription is down', () => {
+  it('classifies degraded when the core subscription is down', () => {
     expect(classifyHealth({
       ...baseHealthyParams,
-      subscriptions: { core: false, matcher: true },
-    })).toBe('degraded');
-
-    expect(classifyHealth({
-      ...baseHealthyParams,
-      subscriptions: { core: true, matcher: false },
+      subscriptions: { core: false },
     })).toBe('degraded');
   });
 

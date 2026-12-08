@@ -432,6 +432,12 @@ test("an empty open batch past its deadline waits without closing or alerting", 
   assert.equal(f.sent.length, 0);
   assert.equal(f.alerts.length, 0);
 });
+test("an idle batch is rechecked every 6 s, not every tick", async () => {
+  const f = fixture();
+  f.b.writeUInt32LE(0, layouts.Batch.fields.totalCommitments[0]);
+  const w = await createKeeperWorker(f.options);
+  assert.deepEqual(await w.tick(), { status: "idle", batchId: 0n, waitMs: 6000 });
+});
 test("CloseCommitting rejected as BatchEmpty (613) is a wait, not a retry alert", async () => {
   const f = fixture();
   f.setSlot(26);

@@ -20,7 +20,7 @@ export interface IndexerHealthResponse {
   lastSyncErrorAt: number | null;
   /** Sanitized reason for the last failed sync (no URLs or keys); null once a sync commits. */
   lastSyncError: string | null;
-  subscriptions: { core: boolean; matcher: boolean };
+  subscriptions: { core: boolean };
   lastBatch: { batchId: number; phase: number; ts: number } | null;
   /** --- NEW fields for T9.10.4 --- */
   lastReconciledSlot: number | null;
@@ -43,7 +43,7 @@ export interface HealthCheckParams {
   lastSuccessfulSyncAt: number | null;
   lastSyncErrorAt: number | null;
   lastSyncError?: string | null;
-  subscriptions: { core: boolean; matcher: boolean };
+  subscriptions: { core: boolean };
   lastHeartbeat: number | null;
   lastBatch?: { batchId: number; phase: number; ts: number } | null;
   now?: number;
@@ -101,7 +101,7 @@ export function classifyHealth(params: HealthCheckParams): IndexerHealthStatus {
     return 'degraded';
   }
 
-  if (!subscriptions.core || !subscriptions.matcher) {
+  if (!subscriptions.core) {
     return 'degraded';
   }
 
@@ -117,8 +117,7 @@ export function classifyHealth(params: HealthCheckParams): IndexerHealthStatus {
     lastSuccessfulSyncAt !== null &&
     (now - lastSuccessfulSyncAt) <= 15_000 &&
     (slotLag === null || slotLag <= 10) &&
-    subscriptions.core &&
-    subscriptions.matcher
+    subscriptions.core
   ) {
     return 'healthy';
   }
@@ -154,7 +153,6 @@ export function formatHealthResponse(params: HealthCheckParams): IndexerHealthRe
     lastSyncError: params.lastSyncError ?? null,
     subscriptions: {
       core: params.subscriptions.core,
-      matcher: params.subscriptions.matcher,
     },
     lastBatch: params.lastBatch ?? null,
     lastReconciledSlot: params.trackerSnapshot?.lastReconciledSlot ?? null,
@@ -198,7 +196,7 @@ export async function healthRoutes(
       lastSyncErrorAt: null,
       lastSyncError: null,
       lastHeartbeat: Date.now(),
-      subscriptions: { core: false, matcher: false },
+      subscriptions: { core: false },
       lastBatch: null,
       inFlight: false,
     };

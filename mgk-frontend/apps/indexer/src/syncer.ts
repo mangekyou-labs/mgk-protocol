@@ -433,7 +433,7 @@ export interface SyncerRuntimeHealth {
   lastSyncErrorAt: number | null;
   lastSyncError: string | null;
   lastHeartbeat: number | null;
-  subscriptions: { core: boolean; matcher: boolean };
+  subscriptions: { core: boolean };
   lastBatch: { batchId: number; phase: number; ts: number } | null;
   inFlight: boolean;
 }
@@ -469,7 +469,6 @@ export function createSyncer(config: SyncerConfig): Syncer {
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let batchPollTimer: ReturnType<typeof setInterval> | null = null;
   let coreListenerId: number | null = null;
-  let matcherListenerId: number | null = null;
 
   let inFlight = false;
   let pendingScan = false;
@@ -516,7 +515,6 @@ export function createSyncer(config: SyncerConfig): Syncer {
 
   const runtimeSubscriptions = {
     core: false,
-    matcher: false,
   };
 
   let batchPollInFlight = false;
@@ -541,8 +539,13 @@ export function createSyncer(config: SyncerConfig): Syncer {
 
   async function readBatchState(): Promise<void> {
     try {
+      const batchPdaOf = (id: bigint) => sdk.deriveBatchPda(id, corePk, {marketSeed: config.marketSeed})[0];
       const [registryPda] = sdk.deriveRegistryPda(corePk,{marketSeed:config.marketSeed});
-      const accounts = await connection.getMultipleAccountsInfo([registryPda]);
+      // Most refreshes see the same batch move phase, so read the registry and
+      // the last known batch together; a new batch costs one more read.
+      const known = lastBatchId;
+      const accounts = await connection.getMultipleAccountsInfo(
+        known === null ? [registryPda] : [registryPda, batchPdaOf(known)]);
       const regData = accounts[0];
       if (!regData) return;
 
@@ -550,9 +553,9 @@ export function createSyncer(config: SyncerConfig): Syncer {
       const batchId = registry.batchIdCounter - 1n;
       if (batchId < 0n) return;
 
-      const [batchPda] = sdk.deriveBatchPda(batchId, corePk,{marketSeed:config.marketSeed});
-      const batchAccounts = await connection.getMultipleAccountsInfo([batchPda]);
-      const batchData = batchAccounts[0];
+      const batchData = batchId === known
+        ? accounts[1]
+        : (await connection.getMultipleAccountsInfo([batchPdaOf(batchId)]))[0];
       if (!batchData) return;
 
       const batch = sdk.state.decodeBatch(new Uint8Array(batchData.data));
@@ -672,7 +675,9 @@ export function createSyncer(config: SyncerConfig): Syncer {
     async start() {
       lastHeartbeat = Date.now();
 
-      // Install truthful log subscriptions
+      // Core logs only: the matcher runs only by CPI from core, so a matcher
+      // subscription would deliver every such transaction twice and pay for a
+      // second, empty rescan each time.
       try {
         coreListenerId = connection.onLogs(
           corePk,
@@ -686,19 +691,6 @@ export function createSyncer(config: SyncerConfig): Syncer {
         runtimeSubscriptions.core = true;
       } catch {
         runtimeSubscriptions.core = false;
-      }
-
-      try {
-        matcherListenerId = connection.onLogs(
-          matcherPk,
-          () => {
-            scheduledSync();
-          },
-          'confirmed',
-        );
-        runtimeSubscriptions.matcher = true;
-      } catch {
-        runtimeSubscriptions.matcher = false;
       }
 
       // Fallback poll loop; log notifications drive normal syncs.
@@ -733,16 +725,6 @@ export function createSyncer(config: SyncerConfig): Syncer {
         coreListenerId = null;
       }
       runtimeSubscriptions.core = false;
-
-      if (matcherListenerId !== null) {
-        try {
-          await connection.removeOnLogsListener(matcherListenerId);
-        } catch {
-          // ignore
-        }
-        matcherListenerId = null;
-      }
-      runtimeSubscriptions.matcher = false;
     },
 
     triggerSync,
