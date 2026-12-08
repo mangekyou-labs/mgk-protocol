@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+/** Desktop projects skip the phone-only spec. */
+const DESKTOP_IGNORE = 'mobile-trade.spec.ts';
+
 export default defineConfig({
   testDir: './e2e',
   // Deterministic live-shell smoke coverage; signing suites use separate configs.
@@ -17,17 +20,17 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: 'mobile-trade.spec.ts',
+      testIgnore: DESKTOP_IGNORE,
       use: { ...devices['Desktop Chrome'] },
     },
     {
       name: 'firefox',
-      testIgnore: 'mobile-trade.spec.ts',
+      testIgnore: DESKTOP_IGNORE,
       use: { ...devices['Desktop Firefox'] },
     },
     {
       name: 'webkit',
-      testIgnore: 'mobile-trade.spec.ts',
+      testIgnore: DESKTOP_IGNORE,
       use: { ...devices['Desktop Safari'] },
     },
     {
