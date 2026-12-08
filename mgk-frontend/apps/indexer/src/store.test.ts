@@ -127,7 +127,7 @@ it('preserves identical orders by ordinal and makes replay idempotent', () => {
   expect(store.db.prepare('SELECT count(*) AS n FROM fills').get()).toEqual({n: 2});
   store.close();
 });
-it('invalidates legacy collapsed history and its durable cursor for complete replay', () => {
+it('preserves legacy collapsed history and its durable cursor', () => {
   const directory = mkdtempSync(join(tmpdir(), 'mgk-store-'));
   const path = join(directory, 'history.db');
   try {
@@ -141,8 +141,8 @@ it('invalidates legacy collapsed history and its durable cursor for complete rep
       INSERT INTO sync_state VALUES (1,99,1000,NULL);`);
     legacy.close();
     const store = createStore(path);
-    expect(store.getSyncState().processedThroughSlot).toBeNull();
-    expect(store.db.prepare('SELECT count(*) AS n FROM fills').get()).toEqual({n: 0});
+    expect(store.getSyncState().processedThroughSlot).toBe(99);
+    expect(store.db.prepare('SELECT count(*) AS n FROM fills').get()).toEqual({n: 1});
     store.close();
   } finally {rmSync(directory, {recursive:true, force:true});}
 });
