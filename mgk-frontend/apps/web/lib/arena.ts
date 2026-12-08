@@ -50,11 +50,21 @@ export const hasWeeklyRank = (viewer: ArenaViewer | null): viewer is ArenaRow =>
 
 export const LEADER_LIMIT = 10;
 
+/** A non-2xx indexer answer; `body` is the parsed JSON, or null when the body was not JSON. */
+class IndexerError extends Error {
+  constructor(readonly status: number, readonly body: unknown) {
+    super(`Indexer ${status}`);
+  }
+}
+
 async function getJson<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(`${config.indexerUrl}${path}`, { signal });
-  if (!response.ok) throw new Error(`Indexer ${response.status}`);
+  if (!response.ok) throw new IndexerError(response.status, await response.json().catch(() => null));
   return (await response.json()) as T;
 }
+
+/** The indexer's 404 body when no season is scheduled; any other 404 is a real failure. */
+const NO_SEASON_ERROR = 'No Arena season scheduled';
 
 export const fetchArenaSeason = (signal: AbortSignal) => getJson<ArenaSeasonResponse>('/api/arena/season', signal);
 
@@ -124,12 +134,16 @@ export interface TraderProfile {
   freshness: { status: 'fresh' | 'stale' };
 }
 
-/** Resolves to `null` when the indexer has no season scheduled (its only 404 on this route). */
+/** Resolves to `null` only when the indexer says no season is scheduled; a bare or unrelated 404 throws. */
 export async function fetchArenaTrader(wallet: string, signal: AbortSignal): Promise<TraderProfile | null> {
-  const response = await fetch(`${config.indexerUrl}/api/arena/traders/${wallet}`, { signal });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Indexer ${response.status}`);
-  return (await response.json()) as TraderProfile;
+  try {
+    return await getJson<TraderProfile>(`/api/arena/traders/${wallet}`, signal);
+  } catch (error) {
+    const noSeason = error instanceof IndexerError && error.status === 404
+      && (error.body as { error?: unknown } | null)?.error === NO_SEASON_ERROR;
+    if (noSeason) return null;
+    throw error;
+  }
 }
 
 /** Day and week lengths in seconds; the indexer keeps the same season calendar. */
