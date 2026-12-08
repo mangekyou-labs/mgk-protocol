@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import type { Database as DB } from 'better-sqlite3';
 import bs58 from 'bs58';
 import type { ArenaAttribution, Liquidation, PortfolioCreation } from './arenaAttribution.js';
+import { createPilotStore, type PilotStore } from './arena/pilotStore.js';
 import { createFillHistory, FILL_HISTORY_SCHEMA, type FillHistory } from './fillHistory.js';
 
 export interface SyncState {
@@ -34,6 +35,7 @@ export interface Store {
   db: DB;
   insertFill: ReturnType<DB['prepare']>;
   fillHistory: FillHistory;
+  pilot: PilotStore;
   upsertCandle: Record<string, ReturnType<DB['prepare']>>;
   insertBatchEvent: ReturnType<DB['prepare']>;
   upsertMarketState: ReturnType<DB['prepare']>;
@@ -387,6 +389,7 @@ export function createStore(dbPath = ':memory:', deploymentIdentity?: string): S
     upsertMarketState,
     getLatestSlot,
     recompute24hVolume,
+    pilot: createPilotStore(db),
     insertPortfolio,
     getPortfolio,
     recordArenaAttribution: db.transaction(({ portfolioCreations, liquidations }: ArenaAttribution) => {
