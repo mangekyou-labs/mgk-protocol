@@ -135,6 +135,18 @@ describe('trader profile', () => {
     }]);
   });
 
+  it('evaluates the streak as of now rather than as of the last active week', async () => {
+    // Consecutive fills on days 12 and 13; now is the first minute of day 14, so the streak is alive but one day idle.
+    for (const [index, day] of [12, 13].entries()) {
+      store.fillHistory.captureFill({
+        slot: 560 + index, batchId: BigInt(5 + index), instrumentId: 0, takerSide: 0, price: 100_000_000n, qty: 1_000_000n,
+        takerPubkey: ari.toBuffer(), makerPubkey: ari.toBuffer(), txSignature: `late-${index}`, isMaker: false, fillIndex: 0,
+        orderId: BigInt(20 + index), blockTime: start + day * 86_400 + 10,
+      });
+    }
+    expect(await profile(ariWallet)).toMatchObject({ streak: 2, streakMultiplier: 1.1 });
+  });
+
   it('shows a referral-only wallet its referral earnings with no fills', async () => {
     const [referee, refereeWallet, referrer] = [17, 18, 16].map(n => new PublicKey(new Uint8Array(32).fill(n))) as [PublicKey, PublicKey, PublicKey];
     store.recordArenaAttribution({

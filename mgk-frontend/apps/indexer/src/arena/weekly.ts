@@ -44,6 +44,9 @@ export interface WeeklyRow {
   };
 }
 
+/** A streak stays alive through the day after the last fill, since today is not over yet. */
+const ALIVE_IDLE_DAYS = 1;
+
 type Streak = { lastDay: number; days: number; multiplier: number };
 type TraderWeek = Streak & {
   wallet: string;
@@ -116,7 +119,14 @@ export function scoreWeekly(
     week.traders.set(wallet, trader);
   }
 
-  return weeks.map(({ traders, unmatchedPortfolios }, index) => {
+  // Streaks as of now, clamped to the season end, whichever week the trader last filled in.
+  const nowDay = Math.floor(Math.min(throughTime, end - 1) / DAY);
+  const current = new Map([...streaks].map(([wallet, { lastDay, days, multiplier }]) => [wallet, {
+    streak: nowDay - lastDay <= ALIVE_IDLE_DAYS ? days : 0,
+    streakMultiplier: Math.max(BASE_MULTIPLIER, multiplier - (nowDay - lastDay)) / MULTIPLIER_SCALE,
+  }]));
+
+  const result = weeks.map(({ traders, unmatchedPortfolios }, index) => {
     const week = index + 1;
     const end = config.start + week * WEEK;
     const asOfDay = Math.floor(Math.min(throughTime, end - 1) / DAY);
@@ -152,7 +162,7 @@ export function scoreWeekly(
         notional: Number(row.notional) / RAW_NOTIONAL_PER_USD,
         points: potSharePoints + refereeBonus + referralShare,
         potSharePoints,
-        streak: idleDays === 0 ? row.days : 0,
+        streak: idleDays <= ALIVE_IDLE_DAYS ? row.days : 0,
         streakMultiplier: Math.max(BASE_MULTIPLIER, row.multiplier - idleDays) / MULTIPLIER_SCALE,
         breakdown: {
           taker: potShare(row.taker),
@@ -168,4 +178,5 @@ export function scoreWeekly(
       referrals: [...referralTotals.values()],
       unmatchedPortfolios: [...unmatchedPortfolios].sort() };
   });
+  return Object.assign(result, { currentStreaks: current });
 }

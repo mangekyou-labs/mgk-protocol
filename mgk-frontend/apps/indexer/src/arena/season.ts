@@ -36,6 +36,8 @@ interface Inputs {
   capturedFromSlot: number;
   throughTime: number;
   weeklyRows: readonly WeeklyRow[];
+  /** Streak and multiplier per wallet as of now, from the weekly scoring. */
+  streaks: ReadonlyMap<string, { streak: number; streakMultiplier: number }>;
 }
 
 const abs = (value: bigint) => (value < 0n ? -value : value);
@@ -60,7 +62,7 @@ function lastClearing(fills: readonly VerifiedFill[], from: number, to: number) 
 const asReference = (fill: VerifiedFill | null): ClearingReference | null =>
   fill ? { price: fill.price / 1e6, blockTime: fill.block_time } : null;
 
-export function scoreSeason({ config, fills, portfolioCreations, liquidations, gaps, capturedFromSlot, throughTime, weeklyRows }: Inputs) {
+export function scoreSeason({ config, fills, portfolioCreations, liquidations, gaps, capturedFromSlot, throughTime, weeklyRows, streaks }: Inputs) {
   const end = config.start + config.weeks * WEEK;
   const cutoff = Math.min(throughTime + 1, end);
   const opening = lastClearing(fills, 0, config.start);
@@ -72,11 +74,8 @@ export function scoreSeason({ config, fills, portfolioCreations, liquidations, g
   const priceGap = gaps.some(gap => gap.blockTime !== null && gap.blockTime >= refTime && gap.blockTime < config.start);
 
   const creations = new Map(portfolioCreations.map(creation => [creation.portfolio, creation]));
-  const points = new Map<string, { total: number; streak: number; streakMultiplier: number }>();
-  for (const row of weeklyRows) {
-    points.set(row.wallet, { total: (points.get(row.wallet)?.total ?? 0) + row.points,
-      streak: row.streak, streakMultiplier: row.streakMultiplier });
-  }
+  const points = new Map<string, number>();
+  for (const row of weeklyRows) points.set(row.wallet, (points.get(row.wallet) ?? 0) + row.points);
 
   const byPortfolio = new Map<string, VerifiedFill[]>();
   for (const fill of fills) {
@@ -94,9 +93,9 @@ export function scoreSeason({ config, fills, portfolioCreations, liquidations, g
     const seasonFills = own.filter(fill => fill.block_time >= config.start);
     if (!creation || seasonFills.length === 0) continue;
     const { wallet } = creation;
-    const scored = points.get(wallet);
-    const base = { wallet, portfolio, notional: 0, points: scored?.total ?? 0, streak: scored?.streak ?? 0,
-      streakMultiplier: scored?.streakMultiplier ?? 1, seasonPnl: null, arenaScore: null };
+    const current = streaks.get(wallet);
+    const base = { wallet, portfolio, notional: 0, points: points.get(wallet) ?? 0, streak: current?.streak ?? 0,
+      streakMultiplier: current?.streakMultiplier ?? 1, seasonPnl: null, arenaScore: null };
 
     const liquidated = (role: 'victimPortfolio' | 'recipientPortfolio', from: number) =>
       liquidations.some(event => event[role] === portfolio && event.blockTime >= from && event.blockTime < end &&

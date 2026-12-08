@@ -29,7 +29,7 @@ export function readArenaFreshness(runtime: SyncerRuntimeHealth, nowMs: number) 
   return { status: fresh ? 'fresh' as const : 'stale' as const, lastSuccessfulSyncAt };
 }
 
-type Weeks = ReturnType<typeof scoreWeekly>;
+type Weeks = ReturnType<typeof scoreWeekly>[number][];
 
 /** Capture completeness for fills and attribution from the official start through `periodEnd`. */
 function readCoverage(
@@ -120,7 +120,7 @@ export function readSeasonStandings(store: Store, season: ArenaSeason, runtime: 
   const scored = scoreSeason({
     config: season, fills, portfolioCreations, liquidations, gaps, throughTime: now,
     capturedFromSlot: Math.max(capturedFromSlot ?? Infinity, attribution?.capturedFromSlot ?? Infinity),
-    weeklyRows: weeks.flatMap(item => item.rows),
+    weeklyRows: weeks.flatMap(item => item.rows), streaks: weeks.currentStreaks,
   });
   // Rankings are withheld until fills, liquidations and opening inventory are verified from the official start.
   const verified = coverage.status === 'verified';
@@ -165,8 +165,7 @@ export function readTraderReferrals(
       rank: row?.rank ?? null, notional: row?.notional ?? 0, breakdown,
     };
   });
-  // Streak and multiplier come from the latest week with fills, as of that week.
-  const latest = [...history].reverse().find(item => item.row)?.row;
+  const currentStreak = weeks.currentStreaks.get(wallet);
   const recentFills = portfolio === null ? [] : fills
     .filter(fill => bs58.encode(fill.taker_pubkey) === portfolio)
     .sort((a, b) => b.block_time - a.block_time || b.slot - a.slot || (b.tx_position ?? 0) - (a.tx_position ?? 0) ||
@@ -190,8 +189,8 @@ export function readTraderReferrals(
       referees: referred.map(({ wallet: referee }) => ({ wallet: referee, points: byReferee.get(referee) ?? 0 })),
       referredBy: referrals.find(item => item.wallet === wallet)?.referrer ?? null,
     },
-    streak: latest?.streak ?? 0,
-    streakMultiplier: latest?.streakMultiplier ?? 1,
+    streak: currentStreak?.streak ?? 0,
+    streakMultiplier: currentStreak?.streakMultiplier ?? 1,
     breakdown: total,
     points: weeksOut.reduce((sum, item) => sum + item.points, 0),
     weeks: weeksOut,
