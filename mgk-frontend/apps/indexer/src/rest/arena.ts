@@ -13,9 +13,10 @@ interface ArenaOptions {
 }
 
 /** A referrer without fills this week earns points but holds no rank. */
-function unrankedViewer(wallet: string, referrals: { referrer: string; points: number }[]) {
+function unrankedViewer(wallet: string, referrals: { referrer: string; points: number }[], disqualified: boolean) {
   const earned = referrals.find(item => item.referrer === wallet);
-  return earned ? { wallet, rank: null, points: earned.points, breakdown: { referralShare: earned.points } } : { wallet, rank: null };
+  return earned ? { wallet, rank: null, disqualified, points: earned.points, breakdown: { referralShare: earned.points } }
+    : { wallet, rank: null, disqualified };
 }
 
 export async function arenaRoutes(app: FastifyInstance, { store, season, getRuntimeHealth, now = Date.now }: ArenaOptions) {
@@ -62,13 +63,13 @@ export async function arenaRoutes(app: FastifyInstance, { store, season, getRunt
             : { wallet: viewer, rank: null, status: 'unranked' },
         };
       }
-      const { rows, ...standings } = readWeeklyStandings(store, season, week, runtime, nowMs);
+      const { rows, victimWallets, ...standings } = readWeeklyStandings(store, season, week, runtime, nowMs);
       return {
         ...standings,
         scope,
         freshness: readArenaFreshness(runtime, nowMs),
         rows: rows.slice(0, limit),
-        viewer: !viewer ? null : rows.find(row => row.wallet === viewer) ?? unrankedViewer(viewer, standings.referrals),
+        viewer: !viewer ? null : rows.find(row => row.wallet === viewer) ?? unrankedViewer(viewer, standings.referrals, victimWallets.has(viewer)),
       };
     },
   );
@@ -82,6 +83,6 @@ export async function arenaRoutes(app: FastifyInstance, { store, season, getRunt
       return reply.code(400).send({ error: 'Invalid wallet' });
     }
     const nowMs = now();
-    return { ...readTraderReferrals(store, season, wallet, nowMs), freshness: readArenaFreshness(getRuntimeHealth(), nowMs) };
+    return { ...readTraderReferrals(store, season, wallet, getRuntimeHealth(), nowMs), freshness: readArenaFreshness(getRuntimeHealth(), nowMs) };
   });
 }
