@@ -27,8 +27,8 @@ export function readArenaFreshness(runtime: SyncerRuntimeHealth, nowMs: number) 
 export function readWeeklyStandings(store: Store, season: ArenaSeason, week: number, runtime: SyncerRuntimeHealth, nowMs: number) {
   const now = Math.floor(nowMs / 1000);
   const fills = store.fillHistory.getVerifiedFills(season.start, Math.min(now + 1, season.start + season.weeks * WEEK));
-  const { portfolioCreations } = store.getArenaAttribution();
-  const weeks = scoreWeekly(season, fills, portfolioCreations, now);
+  const { portfolioCreations, referrals } = store.getArenaAttribution();
+  const weeks = scoreWeekly(season, fills, portfolioCreations, now, referrals);
   const { unmatchedPortfolios: _, ...standings } = weeks[week - 1]!;
   const phase = now < standings.start ? 'upcoming' as const : now < standings.end ? 'active' as const : 'closed' as const;
 
@@ -64,7 +64,41 @@ export function readWeeklyStandings(store: Store, season: ArenaSeason, week: num
     unmatchedPortfolios: unmatched,
   };
 
-  return { ...standings, phase, coverage,
+  // Points are official once the closed week's capture, wallet attribution and
+  // referral scoring are all verified; anything earlier is an estimate.
+  const scoring = phase === 'closed' && coverage.status === 'verified' ? 'official' as const : 'preview' as const;
+  return { ...standings, phase, coverage, scoring,
     rows: permanent ? [] : standings.rows,
+    referrals: permanent ? [] : standings.referrals,
     allocatedPoints: permanent ? null : standings.allocatedPoints };
+}
+
+export function readTraderReferrals(store: Store, season: ArenaSeason, wallet: string, nowMs: number) {
+  const now = Math.floor(nowMs / 1000);
+  const fills = store.fillHistory.getVerifiedFills(season.start, Math.min(now + 1, season.start + season.weeks * WEEK));
+  const { portfolioCreations, referrals } = store.getArenaAttribution();
+  const weeks = scoreWeekly(season, fills, portfolioCreations, now, referrals);
+  const byReferee = new Map<string, number>();
+  const history = weeks.map(({ week, rows, referrals: earned }) => {
+    const earnedHere = earned.find(item => item.referrer === wallet);
+    for (const { wallet: referee, points } of earnedHere?.referees ?? []) {
+      byReferee.set(referee, (byReferee.get(referee) ?? 0) + points);
+    }
+    return { week, points: earnedHere?.points ?? 0, row: rows.find(row => row.wallet === wallet) ?? null };
+  });
+  const referred = referrals.filter(item => item.referrer === wallet);
+  return {
+    wallet,
+    portfolio: portfolioCreations.find(item => item.wallet === wallet)?.portfolio ?? null,
+    referral: {
+      count: referred.length,
+      points: [...byReferee.values()].reduce((sum, points) => sum + points, 0),
+      referees: referred.map(({ wallet: referee }) => ({ wallet: referee, points: byReferee.get(referee) ?? 0 })),
+      referredBy: referrals.find(item => item.wallet === wallet)?.referrer ?? null,
+    },
+    weeks: history.map(({ week, points, row }) => ({
+      week, referralShare: points, refereeBonus: row?.breakdown.refereeBonus ?? 0, points: row?.points ?? points,
+      rank: row?.rank ?? null,
+    })),
+  };
 }
