@@ -28,6 +28,10 @@ const INTERVAL_MS = 2000;
 // While a batch collects, sleep until its deadline instead of polling.
 const SLOT_MS = 400;
 const MAX_WAIT_MS = 30_000;
+// An idle batch has no deadline yet: the first order starts its ~10 s window.
+// Rechecking every 6 s instead of every tick saves credits; the first batch
+// after a quiet spell closes at most this late.
+const IDLE_WAIT_MS = 6000;
 // CloseSettledBatch: batches within CLOSE_WINDOW of the counter stay open.
 const CLOSE_WINDOW = 3n;
 const CLOSE_DEFAULT_PER_TICK = 4;
@@ -231,7 +235,7 @@ async function createKeeperWorker({
       // An open batch with no orders is idle: CloseCommitting rejects it
       // (613 BatchEmpty) and the first order restarts its deadline.
       if (state.status === 0 && state.totalCommitments === 0)
-        return { status: "idle", batchId };
+        return { status: "idle", batchId, waitMs: IDLE_WAIT_MS };
       if (state.status === 0 && BigInt(snapshot.slot) < state.commitDeadlineSlot) {
         const slotsLeft = state.commitDeadlineSlot - BigInt(snapshot.slot);
         const waitMs = Math.min(MAX_WAIT_MS, Number(slotsLeft) * SLOT_MS);
@@ -304,7 +308,7 @@ async function createKeeperWorker({
     } catch (error) {
       if (state.status === 0 && isBatchEmpty(error)) {
         retryAt = 0;
-        return { status: "idle", batchId };
+        return { status: "idle", batchId, waitMs: IDLE_WAIT_MS };
       }
       retryAt = now() + Math.min(30000, 2000 * 2 ** Math.min(attempts++, 4));
       // Reconcile only monotonic chain progress; a failed read retains the retry schedule.

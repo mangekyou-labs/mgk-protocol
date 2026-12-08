@@ -59,7 +59,9 @@ broadcast, so there is no separate simulate call. A confirmed blockhash is reuse
 for up to 20 s and dropped after any failed send. Confirmation polls status every
 second and checks blockhash expiry every 10 s.
 
-An open batch with zero commitments is idle. The keeper reports `idle` and waits.
+An open batch with zero commitments is idle. The keeper reports `idle` and
+rechecks every 6 s instead of every 2 s tick, so the first batch after a quiet
+spell closes at most 6 s late.
 It does not close or roll the batch over, and it raises no alert, even after the
 deadline: the first post restarts `commit_deadline`. A `CloseCommitting` that is
 rejected with 613 `BatchEmpty` is treated the same way.
