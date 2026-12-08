@@ -47,4 +47,12 @@ describe("describeTxError raw simulation JSON", () => {
     expect(msg).not.toMatch(/[{}"]/);
     expect(msg).toMatch(/Nothing was signed/);
   });
+
+  it.each([
+    ['429 Too Many Requests {"InstructionError":[0,"Custom"]}', 'Network busy. Try again in a moment.'],
+    ['{"InstructionError":[0,"InsufficientFundsForRent"]}', 'Not enough SOL in your wallet to cover this transaction and its fees.'],
+    ['User rejected the request {"InstructionError":[0,"Custom"]}', 'You cancelled the request in your wallet.'],
+  ])('lets the more specific message win over the generic InstructionError for %j', (raw, expected) => {
+    expect(describeTxError(raw)).toBe(expected);
+  });
 });
