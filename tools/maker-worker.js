@@ -428,4 +428,4 @@ async function createMakerWorker({
   }
   return { tick };
 }
-module.exports = { createMakerWorker, INTERVAL_MS };
+module.exports = { createMakerWorker, INTERVAL_MS, LADDER_LEVELS };

@@ -12,6 +12,7 @@ const {
   SystemProgram,
 } = require("@solana/web3.js");
 const { LocalRuntime } = require("./harness");
+const { LADDER_LEVELS } = require("../maker-worker");
 const {
   decodeAccount,
   decodeStruct,
@@ -313,10 +314,13 @@ for (const identity of [null, Keypair.generate()]) test(
     await freshOracle();
     assert.equal((await makerTick()).status, "quoted");
     const quotes = await orders();
-    assert.equal(quotes.length, 6);
+    assert.equal(quotes.length, 2 * LADDER_LEVELS.length);
     assert.deepEqual(
       quotes.map((o) => o.price).sort((a, b) => Number(a - b)),
-      [99700000n, 99800000n, 99900000n, 100100000n, 100200000n, 100300000n],
+      [
+        ...LADDER_LEVELS.map((l) => (100000000n * (1000n - l)) / 1000n),
+        ...LADDER_LEVELS.map((l) => (100000000n * (1000n + l) + 999n) / 1000n),
+      ].sort((a, b) => Number(a - b)),
     );
     for (const quote of quotes) {
       assert.equal(quote.isMaker, true);
@@ -330,7 +334,7 @@ for (const identity of [null, Keypair.generate()]) test(
     assert.equal((await makerTick()).status, "resting");
     assert.equal(
       (await orders()).length,
-      6,
+      2 * LADDER_LEVELS.length,
       "restarting must not duplicate quotes",
     );
     await runtime.send(
@@ -385,9 +389,10 @@ for (const identity of [null, Keypair.generate()]) test(
       assert.equal(portfolio.feesPaid, i === 0 ? 0n : 49950n);
       assert.equal(portfolio.equity, i === 0 ? 1000000000n : 999950050n);
     }
-    // The remaining five GTC orders survive settlement. An invalid oracle
-    // must cancel them through real signed core instructions without new quotes.
-    assert.equal((await orders()).length, 5);
+    // The filled order is consumed; the rest of the ladder survives settlement.
+    // An invalid oracle must cancel them through real signed core instructions
+    // without new quotes.
+    assert.equal((await orders()).length, 2 * LADDER_LEVELS.length - 1);
     await runtime.setOracle(oracle, {
       owner: ORACLE,
       authority: payer.publicKey,
@@ -410,7 +415,7 @@ for (const identity of [null, Keypair.generate()]) test(
     assert.equal((await orders()).length, 0);
     await freshOracle();
     assert.equal((await makerTick()).status, "quoted");
-    assert.equal((await orders()).length, 6);
+    assert.equal((await orders()).length, 2 * LADDER_LEVELS.length);
     await runtime.send(
       "withdraw taker collateral before adverse move",
       [

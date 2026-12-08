@@ -92,12 +92,15 @@ export class ControlledMarket {
     }
     else if (address === this.book) {
       owner = m.programs.perps_matcher;
-      data = bytes('OrderBook', { instrumentId: 0, nextOrderId: 2n }, 256 * layouts.RestingOrder.size);
+      // The matcher stores `resting_count` (u64) after the 256 order slots; the order ticket reads it.
+      const countOffset = layouts.OrderBook.size + 256 * layouts.RestingOrder.size;
+      data = bytes('OrderBook', { instrumentId: 0, nextOrderId: 2n }, 256 * layouts.RestingOrder.size + 8);
       if (this.order) {
         const buy = this.order === 'buy';
         const price = 100_000_000n;
         const qty = 100n;
         data.set(bytes('RestingOrder', { orderId: 1n, user: walletKey.toBytes(), price, qty, side: buy ? 0 : 1, batchPlaced: BigInt(this.batchId) }), layouts.OrderBook.size);
+        data.writeBigUInt64LE(1n, countOffset);
         data.set(bytes('BookLevel', { price, totalQty: qty, orderCount: 1 }), layouts.OrderBook.fields[buy ? 'bids' : 'asks'][0]);
       }
     } else return null;
