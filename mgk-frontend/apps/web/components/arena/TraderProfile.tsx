@@ -25,13 +25,16 @@ function isWallet(value: string) {
 function useTrader(wallet: string, valid: boolean) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [failed, setFailed] = useState(false);
+  const [noSeason, setNoSeason] = useState(false);
   useEffect(() => {
     if (!valid) return;
     const controller = new AbortController();
     let failures = 0;
     const tick = async () => {
       try {
-        setProfile(await fetchArenaTrader(wallet, controller.signal));
+        const next = await fetchArenaTrader(wallet, controller.signal);
+        setNoSeason(next === null);
+        if (next) setProfile(next);
         failures = 0;
         setFailed(false);
       } catch {
@@ -45,7 +48,7 @@ function useTrader(wallet: string, valid: boolean) {
       stop();
     };
   }, [wallet, valid]);
-  return { profile: profile?.wallet === wallet ? profile : null, failed };
+  return { profile: profile?.wallet === wallet ? profile : null, failed, noSeason };
 }
 
 function Metric({ label, children }: { label: string; children: ReactNode }) {
@@ -107,11 +110,13 @@ export function TraderProfile({ wallet }: { wallet: string }) {
   const { publicKey } = useWallet();
   const viewer = publicKey?.toBase58() ?? null;
   const valid = isWallet(wallet);
-  const { profile, failed } = useTrader(wallet, valid);
+  const { profile, failed, noSeason } = useTrader(wallet, valid);
 
   let body: ReactNode;
   if (!valid) {
     body = <p className="px-4 py-12 text-center text-xs text-text-muted">That is not a valid wallet address.</p>;
+  } else if (noSeason) {
+    body = <p className="px-4 py-12 text-center text-xs text-text-muted">No Arena season is scheduled yet.</p>;
   } else if (!profile) {
     body = <p className="px-4 py-12 text-center text-xs text-text-muted">{failed ? 'This profile is unavailable right now. Retrying…' : 'Loading profile…'}</p>;
   } else {
