@@ -47,8 +47,8 @@ describe('OrderBook', () => {
   it('states that levels are not fills in an info tooltip on the book header', () => {
     render(<OrderBook status="ok" bids={[level(usd(99), 1n)]} asks={[]} />);
     const note = screen.getByTestId('orderbook-note');
-    expect(note).toHaveAttribute('title', 'Batch clears at one price. Levels are not fills.');
-    expect(note).toHaveAccessibleName('Batch clears at one price. Levels are not fills.');
+    expect(note).toHaveAttribute('title', 'Each auction has its own clearing price. Levels are open orders.');
+    expect(note).toHaveAccessibleName('Each auction has its own clearing price. Levels are open orders.');
     expect(screen.getByText('ⓘ')).toBeInTheDocument();
   });
 

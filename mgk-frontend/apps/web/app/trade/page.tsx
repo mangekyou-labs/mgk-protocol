@@ -18,11 +18,14 @@ import { BottomTabs } from '@/components/trade/BottomTabs';
 import { OrderDrawer } from '@/components/trade/OrderDrawer';
 import { PhonePanels } from '@/components/trade/PhonePanels';
 import { TradeHistory } from '@/components/trade/history/TradeHistory';
+import { LiveAuction } from '@/components/trade/LiveAuction';
 import { MarketHeader } from '@/components/trade/MarketHeader';
 import { BOOK_LEVELS_PER_SIDE, OrderBook } from '@/components/trade/OrderBook';
 import { ReadinessChecklist } from '@/components/trade/ReadinessChecklist';
 import { OrderForm, type OrderFormParams, type SidePreset, type SubmitStage } from '@/components/trade/OrderForm';
 import { useBatchStatus } from '@/lib/hooks/useBatchStatus';
+import { useAuctionFillToasts } from '@/lib/hooks/useAuctionFillToasts';
+import { useLiveAuction } from '@/lib/hooks/useLiveAuction';
 import { useMarketBar } from '@/lib/hooks/useMarketBar';
 import { decodeProgramError, usePostOrder } from '@/lib/hooks/useOrderSubmission';
 import { useOrderFormWalletGuard } from '@/lib/hooks/useOrderFormWalletGuard';
@@ -68,9 +71,11 @@ export default function TradePage() {
   const { data: portfolio, loading: portfolioLoading, error: portfolioError } =
     usePortfolioPolling(TRADE_POLL_INTERVAL_MS);
   const myFills = useMyFills(INSTRUMENT_ID, FILLS_INTERVAL_MS);
+  useAuctionFillToasts(connected ? publicKey?.toBase58() ?? null : null, myFills);
   const { post } = usePostOrder();
   const nowMs = useNowMs();
   const layout = useLayoutMode();
+  const auction = useLiveAuction();
   const [tabletView, setTabletView] = useState<'chart' | 'book'>('chart');
 
   // Clear stale in-flight state when the wallet disconnects or switches.
@@ -165,8 +170,24 @@ export default function TradePage() {
           ),
         });
 
+  const auctionPanel = (
+    <LiveAuction
+      current={auction.current}
+      previous={auction.previous}
+      compact={layout === 'phone'}
+      bookStatus={book.status}
+      bids={bids}
+      asks={asks}
+      ownPrices={ownPrices}
+    />
+  );
   const chartPanel = (
-    <PriceChart instrumentId={INSTRUMENT_ID} className="min-h-0 flex-1" />
+    <PriceChart
+      instrumentId={INSTRUMENT_ID}
+      onBatch={auction.onBatch}
+      onIndexerConnect={auction.refresh}
+      className="min-h-0 flex-1"
+    />
   );
   const orderBook = (
     <OrderBook
@@ -224,6 +245,7 @@ export default function TradePage() {
             data-testid="trade-body"
             className="flex min-h-0 flex-1 flex-col overflow-y-auto"
           >
+            {auctionPanel}
             <div
               data-testid="chart-section"
               className="flex h-[50dvh] shrink-0 flex-col border-b border-border"
@@ -260,6 +282,7 @@ export default function TradePage() {
           <div data-testid="trade-body" className="flex min-h-0 flex-1">
             {layout === 'tablet' ? (
               <div className="flex min-w-0 flex-1 flex-col border-r border-border">
+                {auctionPanel}
                 <div
                   role="group"
                   aria-label="Chart or book"
@@ -299,6 +322,7 @@ export default function TradePage() {
                   data-testid="chart-section"
                   className="flex min-w-0 flex-1 flex-col border-r border-border"
                 >
+                  {auctionPanel}
                   {chartPanel}
                 </div>
                 <div

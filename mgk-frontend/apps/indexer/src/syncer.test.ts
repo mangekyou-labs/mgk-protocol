@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import Fastify from 'fastify';
+import type { WebSocketServer } from 'ws';
+import { batchRoutes } from './rest/routes.js';
+import { broadcastBatch } from './ws.js';
 import { Keypair, MessageV0, PublicKey } from '@solana/web3.js';
 import { createStore } from './store.js';
 import { createSyncer, describeSyncError } from './syncer.js';
@@ -643,7 +647,7 @@ describe('syncer - lifecycle', () => {
   it('refreshes batch state when a core log notification arrives', async () => {
     const rpc = fakeRpc([], {slot: 100});
     let accountReads = 0;
-    (rpc.connection as {getMultipleAccountsInfo: unknown}).getMultipleAccountsInfo = async () => { accountReads++; return [null]; };
+    (rpc.connection as {getMultipleAccountsInfoAndContext: unknown}).getMultipleAccountsInfoAndContext = async () => { accountReads++; return { context: { slot: 100 }, value: [null] }; };
     const {syncer, store} = syncerFor(rpc);
     await syncer.start();
     await new Promise(r => setTimeout(r, 0));
@@ -657,43 +661,81 @@ describe('syncer - lifecycle', () => {
     store.close();
   });
 
-  it('a core log refreshes the known batch with one account read and records its phase change', async () => {
+  it('publishes independently decoded auction results through REST and WebSocket using the same batch refresh', async () => {
     const rpc = fakeRpc([], {slot: 100});
     const registryPk = sdk.deriveRegistryPda(corePk, {marketSeed: undefined})[0];
     const registry = Buffer.alloc(layouts.Registry.size); registry[0] = layouts.Registry.discriminator!; registry[1] = 1;
-    const batch = (id: bigint, status: number) => {
+    const batch = (id: bigint, status: number, askQty = 45n) => {
       const data = Buffer.alloc(layouts.Batch.size); data[0] = layouts.Batch.discriminator!; data[1] = 1;
       data.writeBigUInt64LE(id, 8); data[16] = status;
+      for (const [name, value] of Object.entries({
+        bidClearingPrice: 149_000_000n, matchedBidQty: 20n,
+        askClearingPrice: 151_000_000n, matchedAskQty: askQty,
+      })) {
+        data.writeBigUInt64LE(value, layouts.Batch.fields[name]![0]);
+      }
       return {owner: corePk, data};
     };
     const chain = new Map<string, unknown>();
-    const setChain = (counter: bigint, status: number) => {
+    const setChain = (counter: bigint, status: number, askQty?: bigint) => {
       registry.writeBigUInt64LE(counter, 44);
       chain.set(registryPk.toBase58(), {owner: corePk, data: registry});
-      chain.set(sdk.deriveBatchPda(counter - 1n, corePk, {marketSeed: undefined})[0].toBase58(), batch(counter - 1n, status));
+      chain.set(sdk.deriveBatchPda(counter - 1n, corePk, {marketSeed: undefined})[0].toBase58(), batch(counter - 1n, status, askQty));
     };
     const reads: PublicKey[][] = [];
-    (rpc.connection as {getMultipleAccountsInfo: unknown}).getMultipleAccountsInfo = async (keys: PublicKey[]) => {
+    (rpc.connection as {getMultipleAccountsInfoAndContext: unknown}).getMultipleAccountsInfoAndContext = async (keys: PublicKey[]) => {
       reads.push(keys);
-      return keys.map(k => chain.get(k.toBase58()) ?? null);
+      return { context: { slot: 100 }, value: keys.map(k => chain.get(k.toBase58()) ?? null) };
     };
     const events: BatchEvent[] = [];
+    const send = vi.fn();
+    const sockets = { clients: [{ readyState: 1, OPEN: 1, send }] } as unknown as WebSocketServer;
+    const app = Fastify();
     const store = createStore(':memory:');
     const syncer = createSyncer({connection: rpc.connection, store, coreProgramId: corePk.toBase58(),
-      matcherProgramId: matcherPk.toBase58(), startSlot: 100, onBatchEvent: e => events.push(e as BatchEvent)});
+      matcherProgramId: matcherPk.toBase58(), startSlot: 100, onBatchEvent: event => {
+        events.push(event);
+        broadcastBatch(sockets, event);
+      }});
+    await batchRoutes(app, store, { getBatchReading: syncer.getBatchReading });
     setChain(8n, 0);
     await syncer.start();
     await new Promise(r => setTimeout(r, 0));
 
-    setChain(8n, 1);
-    reads.length = 0;
-    const onLogs = (rpc.connection as unknown as {onLogs: ReturnType<typeof vi.fn>}).onLogs;
-    (onLogs.mock.calls[0]![1] as () => void)();
-    await new Promise(r => setTimeout(r, 0));
+    const refresh = async () => {
+      reads.length = 0;
+      const onLogs = (rpc.connection as unknown as {onLogs: ReturnType<typeof vi.fn>}).onLogs;
+      (onLogs.mock.calls[0]![1] as () => void)();
+      await new Promise(r => setTimeout(r, 0));
+    };
+    const matched = {
+      batchId: '7', phase: 4,
+      bidClearingPrice: '149000000', matchedBidQty: '20',
+      askClearingPrice: '151000000', matchedAskQty: '45',
+    };
+    const current = async () => (await app.inject('/api/batch/current')).json();
+    const frame = () => JSON.parse(send.mock.lastCall![0]).data;
 
+    setChain(8n, 4);
+    await refresh();
+    expect(frame()).toMatchObject(matched);
+    expect(await current()).toMatchObject(matched);
     expect(reads).toHaveLength(1);
-    expect(events.map(e => [e.batchId, e.phase])).toEqual([[7n, 0], [7n, 1]]);
+
+    setChain(8n, 3, 0n);
+    await refresh();
+    const unmatched = { ...matched, phase: 3, matchedAskQty: '0' };
+    expect(frame()).toMatchObject(unmatched);
+    expect(await current()).toMatchObject(unmatched);
+    expect(reads).toHaveLength(1);
+
+    setChain(9n, 0);
+    await refresh();
+    expect(reads).toHaveLength(2);
+    expect(events.map(e => [e.batchId, e.phase])).toEqual([[7n, 0], [7n, 4], [7n, 3], [7n, 3], [8n, 0]]);
+    expect(await current()).toMatchObject({ batchId: '8', phase: 0 });
     await syncer.stop();
+    await app.close();
     store.close();
   });
 

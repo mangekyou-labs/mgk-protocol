@@ -10,6 +10,8 @@ import { FAILURE_THRESHOLD, pollWhileVisible } from '@/lib/polling';
 export interface UserFill {
   /** Solana slot this fill was included in. */
   slot: number;
+  /** Result-local fill index, absent on older indexers. */
+  fill_index?: number;
   /** Batch ID at the time of the fill. */
   batch_id: number;
   /** Instrument ID. */

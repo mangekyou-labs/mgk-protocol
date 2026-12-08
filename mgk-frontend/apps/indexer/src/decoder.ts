@@ -66,12 +66,32 @@ export function decodeFills(
  * Decode batch events from a BatchState. Emits one event per observed
  * phase transition.
  */
-export interface BatchEvent {
+export function batchAuctionFields(batch: sdk.state.BatchState) {
+  return {
+    bidClearingPrice: batch.bidClearingPrice.toString(),
+    matchedBidQty: batch.matchedBidQty.toString(),
+    askClearingPrice: batch.askClearingPrice.toString(),
+    matchedAskQty: batch.matchedAskQty.toString(),
+  };
+}
+
+export interface BatchReading {
+  batch: sdk.state.BatchState;
+  address: string;
+  registryAddress: string;
+  slot: number;
+  ts: number;
+  collectionWindowSlots: string;
+}
+
+export interface BatchEvent extends ReturnType<typeof batchAuctionFields> {
   batchId: bigint;
   ts: number;
   phase: number;
   numCommitments: number;
   closeSlot: bigint;
+  commitDeadlineSlot: string;
+  totalCommitments: number;
   vwap: bigint;
 }
 
@@ -83,5 +103,8 @@ export function decodeBatchEvent(batch: sdk.state.BatchState): BatchEvent {
     numCommitments: batch.totalCommitments + batch.totalRevealed,
     closeSlot: batch.closeSlot,
     vwap: batch.clearingPrice,
+    commitDeadlineSlot: batch.commitDeadlineSlot.toString(),
+    totalCommitments: batch.totalCommitments,
+    ...batchAuctionFields(batch),
   };
 }
