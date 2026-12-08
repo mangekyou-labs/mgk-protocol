@@ -18,7 +18,7 @@ function portfolio(principal: bigint, free: bigint, equity = free) {
   return { data, owner: new PublicKey('9gr1GDrBF8MQMGSsbHYnUMTkvpzNLANiP5ZHhDKKAaDT') };
 }
 beforeEach(() => { vi.stubGlobal('Uint8Array', Object.getPrototypeOf(Buffer)); mocks.send.mockReset().mockResolvedValue('confirmed-signature'); mocks.get.mockReset(); mocks.window.mockReset().mockResolvedValue(undefined); const data = Buffer.from(layouts.Registry.fixture); data.writeBigUInt64LE(0n, layouts.Registry.fields.batchIdCounter[0]); data[layouts.Registry.fields.pauseFlags[0]] = 0; mocks.info.mockReset().mockResolvedValue({data, owner: new PublicKey('9gr1GDrBF8MQMGSsbHYnUMTkvpzNLANiP5ZHhDKKAaDT')}); });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 it('creates a missing portfolio and deposits the exact lamports in one transaction', async () => {
   mocks.get.mockResolvedValue([null]);
   const { result } = renderHook(() => useAccountActions());
@@ -89,4 +89,33 @@ it('keeps a collateral action pending through confirmation across readiness remo
   confirm('confirmed-signature');
   await expect(pending).resolves.toEqual({ sig: 'confirmed-signature' });
   await expect(second.result.current.withdraw(100000000n)).resolves.toEqual({ sig: 'confirmed-signature' });
+});
+
+const referrer = new PublicKey(new Uint8Array(32).fill(7)).toBase58();
+const memoProgram = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+const memos = (tx: Transaction) => tx.instructions.filter(ix => ix.programId.toBase58() === memoProgram).map(ix => ix.data.toString('utf8'));
+
+it('attaches the kept referral to portfolio creation, then drops it so a retry cannot attribute twice', async () => {
+  localStorage.setItem('mgk:referrer', referrer);
+  mocks.get.mockResolvedValue([null]);
+  const { result } = renderHook(() => useAccountActions());
+  await result.current.deposit(1_000_000_000n);
+  expect(memos(mocks.send.mock.calls[0][0] as Transaction)).toEqual([`mgk-ref:${referrer}`]);
+  expect(localStorage.getItem('mgk:referrer')).toBeNull();
+  mocks.send.mockClear();
+  await result.current.deposit(1_000_000_000n);
+  expect(memos(mocks.send.mock.calls[0][0] as Transaction)).toEqual([]);
+});
+
+it('adds no memo when the portfolio exists or the referrer is the wallet itself', async () => {
+  localStorage.setItem('mgk:referrer', referrer);
+  mocks.get.mockResolvedValue([portfolio(1000000000n, 1000000000n)]);
+  const { result } = renderHook(() => useAccountActions());
+  await result.current.deposit(1n);
+  expect(memos(mocks.send.mock.calls[0][0] as Transaction)).toEqual([]);
+  localStorage.setItem('mgk:referrer', user.toBase58());
+  mocks.get.mockResolvedValue([null]);
+  mocks.send.mockClear();
+  await result.current.initPortfolio();
+  expect(memos(mocks.send.mock.calls[0][0] as Transaction)).toEqual([]);
 });

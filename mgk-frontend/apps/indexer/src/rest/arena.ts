@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { PublicKey } from '@solana/web3.js';
-import { readArenaFreshness, readArenaSeason, readSeasonStandings, readWeeklyStandings } from '../arena/standings.js';
+import { readArenaFreshness, readArenaSeason, readSeasonStandings, readTraderReferrals, readWeeklyStandings } from '../arena/standings.js';
 import type { ArenaSeason } from '../arena/weekly.js';
 import type { Store } from '../store.js';
 import type { SyncerRuntimeHealth } from '../syncer.js';
@@ -10,6 +10,12 @@ interface ArenaOptions {
   season: ArenaSeason | null;
   getRuntimeHealth: () => SyncerRuntimeHealth;
   now?: () => number;
+}
+
+/** A referrer without fills this week earns points but holds no rank. */
+function unrankedViewer(wallet: string, referrals: { referrer: string; points: number }[]) {
+  const earned = referrals.find(item => item.referrer === wallet);
+  return earned ? { wallet, rank: null, points: earned.points, breakdown: { referralShare: earned.points } } : { wallet, rank: null };
 }
 
 export async function arenaRoutes(app: FastifyInstance, { store, season, getRuntimeHealth, now = Date.now }: ArenaOptions) {
@@ -48,7 +54,6 @@ export async function arenaRoutes(app: FastifyInstance, { store, season, getRunt
         return {
           ...standings,
           scope,
-          scoring: 'preview',
           valuation: standings.valuation && { ...standings.valuation, label: 'last clearing price' },
           freshness: readArenaFreshness(runtime, nowMs),
           rows: rows.slice(0, limit),
@@ -61,11 +66,22 @@ export async function arenaRoutes(app: FastifyInstance, { store, season, getRunt
       return {
         ...standings,
         scope,
-        scoring: 'preview',
         freshness: readArenaFreshness(runtime, nowMs),
         rows: rows.slice(0, limit),
-        viewer: viewer ? rows.find(row => row.wallet === viewer) ?? { wallet: viewer, rank: null } : null,
+        viewer: !viewer ? null : rows.find(row => row.wallet === viewer) ?? unrankedViewer(viewer, standings.referrals),
       };
     },
   );
+
+  app.get<{ Params: { wallet: string } }>('/api/arena/traders/:wallet', async (request, reply) => {
+    if (!season) return reply.code(404).send({ error: 'No Arena season scheduled' });
+    const { wallet } = request.params;
+    try {
+      if (new PublicKey(wallet).toBase58() !== wallet) throw new Error('Invalid address');
+    } catch {
+      return reply.code(400).send({ error: 'Invalid wallet' });
+    }
+    const nowMs = now();
+    return { ...readTraderReferrals(store, season, wallet, nowMs), freshness: readArenaFreshness(getRuntimeHealth(), nowMs) };
+  });
 }

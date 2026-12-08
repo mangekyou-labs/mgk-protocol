@@ -21,14 +21,16 @@ export interface ArenaRow {
 }
 
 /** The indexer answers a viewer without a weekly row with a null rank. */
-export type ArenaViewer = ArenaRow | { wallet: string; rank: null };
+export type ArenaViewer =
+  | ArenaRow
+  | { wallet: string; rank: null; points?: number; breakdown?: { referralShare: number } };
 
 export interface ArenaStandings {
   week: number;
   start: number;
   end: number;
   phase: 'upcoming' | 'active' | 'closed';
-  scoring: 'preview';
+  scoring: 'official' | 'preview';
   coverage: {
     status: 'verified' | 'recoverable' | 'incomplete';
     reason: string | null;
