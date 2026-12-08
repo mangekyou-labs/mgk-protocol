@@ -99,3 +99,30 @@ export function fetchArenaSeasonStandings(viewer: string | null, signal: AbortSi
   if (viewer) query.set('viewer', viewer);
   return getJson<SeasonStandings>(`/api/arena/leaderboard?${query}`, signal);
 }
+
+export interface TraderBreakdown { taker: number; maker: number; streakBonus: number; refereeBonus: number; referralShare: number }
+
+export interface TraderProfile {
+  wallet: string;
+  portfolio: string | null;
+  disqualified: boolean;
+  season: {
+    status: 'ranked' | 'unranked' | 'disqualified' | 'unavailable' | 'provisional';
+    reason: string | null;
+    rank: number | null;
+  };
+  referral: { count: number; points: number; referees: { wallet: string; points: number }[]; referredBy: string | null };
+  streak: number;
+  streakMultiplier: number;
+  breakdown: TraderBreakdown;
+  points: number;
+  weeks: { week: number; points: number; rank: number | null; notional: number; breakdown: TraderBreakdown }[];
+  fills: {
+    orderId: string; batchId: string; week: number; role: 'taker' | 'maker'; price: number; qty: number;
+    notional: number; blockTime: number; signature: string;
+  }[];
+  freshness: { status: 'fresh' | 'stale' };
+}
+
+export const fetchArenaTrader = (wallet: string, signal: AbortSignal) =>
+  getJson<TraderProfile>(`/api/arena/traders/${wallet}`, signal);

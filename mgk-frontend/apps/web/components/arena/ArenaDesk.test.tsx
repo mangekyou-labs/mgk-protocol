@@ -218,3 +218,15 @@ it('shows a liquidated viewer as disqualified and withholds rankings until histo
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.getByTestId('coverage-label')).toHaveTextContent('Provisional');
 });
+
+it('links every standings row to the trader profile in both scopes', async () => {
+  const user = userEvent.setup();
+  serve(bySeason(seasonStandings(null)));
+  render(<ArenaDesk />);
+  const weekLink = await screen.findByRole('link', { name: new RegExp(wallet(11).toBase58().slice(0, 4)) });
+  expect(weekLink).toHaveAttribute('href', `/arena/${wallet(11).toBase58()}`);
+  await user.click(screen.getByRole('tab', { name: 'Season' }));
+  await screen.findByText('Season standings');
+  const seasonLink = screen.getByRole('link', { name: new RegExp(seasonRow(1).wallet.slice(0, 4)) });
+  expect(seasonLink).toHaveAttribute('href', `/arena/${seasonRow(1).wallet}`);
+});
