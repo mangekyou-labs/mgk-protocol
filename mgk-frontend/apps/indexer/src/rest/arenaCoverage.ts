@@ -12,8 +12,9 @@ export async function arenaCoverageRoutes(
     const replayVerified = replayHeadSlot !== null && verifiedReplayHeadSlot !== null && verifiedReplayHeadSlot >= replayHeadSlot;
     const hasPermanentGap = gaps.some(gap => gap.status === 'permanent');
     const caughtUp = replayVerified && replayError === null && rpcReachable === true;
+    const complete = capturedFromSlot !== null && caughtUp && gaps.length === 0;
     return {
-      status: hasPermanentGap ? 'incomplete' : caughtUp && capturedFromSlot !== null ? 'verified' : 'recoverable',
+      status: hasPermanentGap ? 'incomplete' : complete ? 'verified' : 'recoverable',
       capturedFromSlot,
       processedThroughSlot,
       replayHeadSlot,
