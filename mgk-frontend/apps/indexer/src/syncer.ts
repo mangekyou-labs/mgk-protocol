@@ -289,6 +289,7 @@ function commitSegment(
       if (gap) store.fillHistory.recordGap(gap);
       else store.fillHistory.resolveGap(signature, batchId);
     }
+    store.fillHistory.recordReplayTimes(blockTimes);
     if (cursorSlot >= captureFromSlot) store.fillHistory.startCapture(captureFromSlot);
     store.updateSyncSuccess(cursorSlot, now, settledThrough);
   })();
@@ -366,7 +367,7 @@ export async function syncHistory(params: SyncHistoryParams): Promise<SyncHistor
         const tx = txs[i];
         if (!tx) throw new Error(`Transaction ${entry.signature} unavailable; cursor held for retry`);
         if (tx.slot !== entry.slot) throw new Error(`Transaction ${entry.signature} slot mismatch`);
-        if (tx.blockTime != null) blockTimes.set(entry.slot, tx.blockTime * 1000);
+        if (tx.blockTime != null && Number.isSafeInteger(tx.blockTime)) blockTimes.set(entry.slot, tx.blockTime * 1000);
         fills.push(...await decodeTransaction(params, tx, entry.slot, entry.signature, settled, attribution, pilotEvents));
       }
 
