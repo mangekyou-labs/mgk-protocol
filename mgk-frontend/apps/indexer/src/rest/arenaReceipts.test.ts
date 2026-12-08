@@ -3,6 +3,7 @@ import { PublicKey } from '@solana/web3.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createStore, type Store } from '../store.js';
 import { arenaReceiptRoutes } from './arenaReceipts.js';
+import { userFillsRoutes } from './routes.js';
 
 const key = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
 const [ariPortfolio, beauPortfolio, ari, beau] = [2, 3, 12, 13].map(key) as [PublicKey, PublicKey, PublicKey, PublicKey];
@@ -154,5 +155,16 @@ describe('position receipts', () => {
     settle(200, 10, 'sigA', T0, [{ portfolio: beauPortfolio, side: 'buy', role: 'taker', price: 100, qty: 1 }]);
     expect((await app.inject(positionUrl(ari, 10))).statusCode).toBe(404);
     expect((await app.inject(positionUrl(beau, 99))).statusCode).toBe(404);
+  });
+});
+
+describe('fill listing', () => {
+  it('exposes the result-local fill index a receipt reference needs', async () => {
+    await userFillsRoutes(app, store);
+    settle(200, 10, 'sigA', T0, [{ portfolio: beauPortfolio, side: 'sell', role: 'maker', price: 99, qty: 1 },
+      { portfolio: ariPortfolio, side: 'buy', role: 'taker', price: 100, qty: 1 }]);
+    const { fills } = (await app.inject(`/api/users/${ariPortfolio.toBase58()}/fills`)).json();
+    expect(fills[0]).toMatchObject({ batch_id: 10, fill_index: 1 });
+    expect(Buffer.from(fills[0].tx_signature, 'base64').toString()).toBe('sigA');
   });
 });

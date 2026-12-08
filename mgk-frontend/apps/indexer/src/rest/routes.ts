@@ -421,6 +421,7 @@ export async function userFillsRoutes(
         return {
           slot: r.slot as number,
           batch_id: r.batch_id as number,
+          fill_index: r.fill_index as number,
           instrument_id: r.instrument_id as number,
           taker_side: r.taker_side as number,
           price: r.price as number,
