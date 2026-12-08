@@ -40,3 +40,11 @@ describe('explorerTxUrl', () => {
     expect(explorerTxUrl('5Sig')).toBe('https://explorer.solana.com/tx/5Sig?cluster=devnet');
   });
 });
+
+describe("describeTxError raw simulation JSON", () => {
+  it("never shows raw InstructionError JSON", () => {
+    const msg = describeTxError('Simulation failed; no signature requested: {"InstructionError":[1,"InvalidAccountData"]}');
+    expect(msg).not.toMatch(/[{}"]/);
+    expect(msg).toMatch(/Nothing was signed/);
+  });
+});
