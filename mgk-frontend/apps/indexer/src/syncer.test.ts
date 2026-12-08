@@ -498,7 +498,13 @@ it('restores a live backup, verifies the interval to the head, and matches unint
         expect(actual.statusCode).toBe(200);
         expect(actual.json()).toEqual((await liveAPI.inject({url})).json());
       }
-      expect(await report()).toMatchObject({status: 'verified', capturedFromSlot: 100, processedThroughSlot: 200, verifiedReplayHeadSlot: 200, gaps: []});
+      expect(await report()).toMatchObject({
+        status: 'verified', capturedFromSlot: 100, processedThroughSlot: 200, verifiedReplayHeadSlot: 200, gaps: [],
+        attribution: {
+          status: 'incomplete', capturedFromSlot: 100, capturedThroughSlot: 200,
+          unmatchedPortfolios: expect.arrayContaining([expect.any(String)]),
+        },
+      });
     } finally {
       await liveAPI.close();
       await restoredAPI.close();

@@ -1,5 +1,6 @@
 import { Connection, PublicKey, type ConfirmedSignatureInfo, type VersionedTransactionResponse } from '@solana/web3.js';
 import { coreInvocations } from './coreInvocations.js';
+import { decodeArenaAttribution, type ArenaAttribution } from './arenaAttribution.js';
 import { instructions } from '../../../packages/layout/instructions.js';
 import * as sdk from '@mgk/sdk';
 import type { Store } from './store.js';
@@ -191,13 +192,16 @@ interface SettlementCapture {
  */
 async function decodeTransaction(
   params: SyncHistoryParams, txResp: VersionedTransactionResponse, slot: number, signature: string, settled: SettlementCapture[],
+  attribution: ArenaAttribution,
 ): Promise<DecodedFillItem[]> {
   const { connection, corePk, matcherPk } = params;
   if (!txResp.meta) throw new Error('Transaction metadata unavailable');
   if (txResp.meta.err) return [];
   const decoded: DecodedFillItem[] = [];
   const msg = txResp.transaction.message;
-  for (const ix of coreInvocations(msg, txResp.meta, corePk, params.marketSeed)) {
+  const invocations = coreInvocations(msg, txResp.meta, corePk, params.marketSeed);
+  decodeArenaAttribution(invocations, msg, corePk, params.marketSeed, slot, txResp.blockTime ?? null, signature, attribution);
+  for (const ix of invocations) {
     if (!ix.success || ix.data[0] !== instructions.core.SettleBatch.disc) continue;
     const staticKeys = Array.from({length: ix.keys.length}, (_, i) => ix.keys.get(i)!);
 
@@ -256,10 +260,10 @@ async function decodeTransaction(
   return decoded;
 }
 
-/** Commit fills, candles and both cursors atomically; broadcast only newly inserted fills. */
+/** Commit fills, candles, attribution and both cursors atomically; broadcast only newly inserted fills. */
 function commitSegment(
   store: Store, fills: DecodedFillItem[], blockTimes: Map<number, number>, cursorSlot: number, captureFromSlot: number,
-  onFill?: (fill: Record<string, unknown>) => void, settled: SettlementCapture[] = [],
+  onFill?: (fill: Record<string, unknown>) => void, settled: SettlementCapture[] = [], attribution?: ArenaAttribution,
 ): number {
   const settledThrough = settled.reduce<bigint | undefined>((max, {batchId}) => max === undefined || batchId > max ? batchId : max, undefined);
   const newlyInsertedFills: DecodedFillItem[] = [];
@@ -276,6 +280,8 @@ function commitSegment(
         }]);
       }
     }
+    if (attribution) store.recordArenaAttribution(attribution);
+    store.recordAttributionCapture(captureFromSlot, cursorSlot);
     for (const {batchId, signature, gap} of settled) {
       if (gap) store.fillHistory.recordGap(gap);
       else store.fillHistory.resolveGap(signature, batchId);
@@ -350,13 +356,14 @@ export async function syncHistory(params: SyncHistoryParams): Promise<SyncHistor
       const fills: DecodedFillItem[] = [];
       const settled: SettlementCapture[] = [];
       const blockTimes = new Map<number, number>();
+      const attribution: ArenaAttribution = { portfolioCreations: [], liquidations: [] };
       for (let i = 0; i < committed.length; i++) {
         const entry = committed[i]!;
         const tx = txs[i];
         if (!tx) throw new Error(`Transaction ${entry.signature} unavailable; cursor held for retry`);
         if (tx.slot !== entry.slot) throw new Error(`Transaction ${entry.signature} slot mismatch`);
         if (tx.blockTime != null) blockTimes.set(entry.slot, tx.blockTime * 1000);
-        fills.push(...await decodeTransaction(params, tx, entry.slot, entry.signature, settled));
+        fills.push(...await decodeTransaction(params, tx, entry.slot, entry.signature, settled, attribution));
       }
 
       // A slot may straddle segments; only commit through the last complete slot.
@@ -366,7 +373,7 @@ export async function syncHistory(params: SyncHistoryParams): Promise<SyncHistor
         ? Math.max(confirmedSlot, last.slot)
         : following.slot === last.slot ? last.slot - 1 : last.slot;
       cursorSlot = Math.max(cursorSlot, throughSlot);
-      fillsInserted += commitSegment(store, fills, blockTimes, cursorSlot, captureFromSlot, onFill, settled);
+      fillsInserted += commitSegment(store, fills, blockTimes, cursorSlot, captureFromSlot, onFill, settled, attribution);
       txsProcessed += committed.length;
       newestSignature = last.signature;
       committedSlot = cursorSlot;

@@ -451,3 +451,84 @@ fn full_batch_rejects_overflow_and_clears_and_settles_within_compute_budget() {
         assert!(cu < u64::from(MAX_TX_CU), "{step} used {cu} CU");
     }
 }
+
+/// Regenerate the indexer fixture by setting `MGK_LIQUIDATION_FIXTURE` to its
+/// output path and running this test against the built SBF programs.
+#[test]
+fn liquidation_transaction_fixture() {
+    let Some(dir) = sbf_dir() else { return };
+    let mut market = Market::open(&dir);
+    let seller = market.trader();
+    let victim = market.trader();
+    let recipient = market.trader();
+    market.post(&seller, SIDE_SELL, true, ORACLE_PRICE).unwrap();
+    market.post(&victim, SIDE_BUY, false, ORACLE_PRICE).unwrap();
+    market.post(&victim, SIDE_BUY, true, ORACLE_PRICE - 1).unwrap();
+    market.close_and_clear().unwrap();
+    market.settle(&[&seller, &victim]).unwrap();
+
+    // A price drop makes the settled long unhealthy.
+    let clock = market.svm.get_sysvar::<Clock>();
+    let mut oracle = oracle_account(&market.instrument, clock.unix_timestamp);
+    oracle.data[80..88].copy_from_slice(&(ORACLE_PRICE / 20).to_le_bytes());
+    market.svm.set_account(market.oracle, oracle).unwrap();
+    let liquidation = Instruction {
+        program_id: CORE_ID,
+        accounts: vec![
+            AccountMeta::new(victim.portfolio, false),
+            AccountMeta::new(market.registry, false),
+            AccountMeta::new(market.vault, false),
+            AccountMeta::new_readonly(recipient.key.pubkey(), true),
+            AccountMeta::new(recipient.portfolio, false),
+            AccountMeta::new_readonly(market.instrument, false),
+            AccountMeta::new_readonly(market.oracle, false),
+            AccountMeta::new(market.book, false),
+            AccountMeta::new_readonly(MATCHER_ID, false),
+        ],
+        data: with_disc(9, &1u16.to_le_bytes()),
+    };
+    let victim_before = market.account(&victim.portfolio);
+    let tx = Transaction::new_signed_with_payer(
+        &[ComputeBudgetInstruction::set_compute_unit_limit(MAX_TX_CU), liquidation],
+        Some(&market.payer.pubkey()),
+        &[&market.payer, &recipient.key],
+        market.svm.latest_blockhash(),
+    );
+    let meta = market.svm.send_transaction(tx.clone()).unwrap();
+    assert_ne!(market.account(&victim.portfolio), victim_before);
+
+    if let Some(output) = std::env::var_os("MGK_LIQUIDATION_FIXTURE") {
+        use serde_json::json;
+        let compiled = |ix: &solana_sdk::message::compiled_instruction::CompiledInstruction| {
+            json!({ "programIdIndex": ix.program_id_index, "accounts": ix.accounts, "data": ix.data })
+        };
+        let message = &tx.message;
+        let fixture = json!({
+            "slot": clock.slot,
+            "blockTime": clock.unix_timestamp,
+            "signature": meta.signature.to_string(),
+            "message": {
+                "accountKeys": message.account_keys.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "recentBlockhash": message.recent_blockhash.to_string(),
+                "header": {
+                    "numRequiredSignatures": message.header.num_required_signatures,
+                    "numReadonlySignedAccounts": message.header.num_readonly_signed_accounts,
+                    "numReadonlyUnsignedAccounts": message.header.num_readonly_unsigned_accounts,
+                },
+                "instructions": message.instructions.iter().map(compiled).collect::<Vec<_>>(),
+            },
+            "logMessages": meta.logs,
+            "innerInstructions": meta.inner_instructions.iter().enumerate().filter(|(_, group)| !group.is_empty())
+                .map(|(index, group)| json!({ "index": index, "instructions": group.iter().map(|ix| {
+                    let mut value = compiled(&ix.instruction);
+                    value["stackHeight"] = json!(ix.stack_height);
+                    value
+                }).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+            "expected": {
+                "victimPortfolio": victim.portfolio.to_string(),
+                "recipientPortfolio": recipient.portfolio.to_string(),
+            },
+        });
+        std::fs::write(output, format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap())).unwrap();
+    }
+}

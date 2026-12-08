@@ -13,6 +13,10 @@ export async function arenaCoverageRoutes(
     const hasPermanentGap = gaps.some(gap => gap.status === 'permanent');
     const caughtUp = replayVerified && replayError === null && rpcReachable === true;
     const complete = capturedFromSlot !== null && caughtUp && gaps.length === 0;
+    const attribution = store.getAttributionCapture();
+    const {unmatchedPortfolios} = store.getWalletAttributionCoverage();
+    const attributionCoversFills = attribution !== null && capturedFromSlot !== null && processedThroughSlot !== null
+      && attribution.capturedFromSlot <= capturedFromSlot && attribution.capturedThroughSlot >= processedThroughSlot;
     return {
       status: hasPermanentGap ? 'incomplete' : complete ? 'verified' : 'recoverable',
       capturedFromSlot,
@@ -21,6 +25,12 @@ export async function arenaCoverageRoutes(
       verifiedReplayHeadSlot,
       replayError,
       gaps,
+      attribution: {
+        status: unmatchedPortfolios.length ? 'incomplete' : caughtUp && attributionCoversFills ? 'verified' : 'recoverable',
+        capturedFromSlot: attribution?.capturedFromSlot ?? null,
+        capturedThroughSlot: attribution?.capturedThroughSlot ?? null,
+        unmatchedPortfolios,
+      },
     };
   });
 }

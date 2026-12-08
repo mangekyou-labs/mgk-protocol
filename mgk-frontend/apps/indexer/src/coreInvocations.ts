@@ -24,7 +24,8 @@ export function coreInvocations(message: VersionedMessage, meta: Pick<ConfirmedT
       programIdIndex: inner.programIdIndex, accountKeyIndexes: inner.accounts,
       data: bs58.decode(inner.data), depth: (inner as typeof inner & {stackHeight?: number | null}).stackHeight ?? undefined,
     })),
-  ]).filter(ix => keys.get(ix.programIdIndex)?.equals(core));
+  ]).map((ix, invocationIndex) => ({ ...ix, invocationIndex }))
+    .filter(ix => keys.get(ix.programIdIndex)?.equals(core));
   // Missing inner metadata must not hide core calls visible in runtime logs.
   // Transactions unrelated to core need no complete invocation history.
   const coreProgram = core.toBase58();
