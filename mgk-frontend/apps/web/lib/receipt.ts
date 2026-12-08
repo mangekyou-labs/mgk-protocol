@@ -82,10 +82,6 @@ export const formatSize = (lots: number) => `${trim(lots / SOL_LOTS)} SOL`;
 export const formatUsd = (value: number) =>
   `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export const formatUtc = (seconds: number) => `${new Date(seconds * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC`;
-
-export const shortWallet = (wallet: string) => `${wallet.slice(0, 4)}…${wallet.slice(-4)}`;
-
 /** One plain-language line per card, reused for alt text and the prefilled post. */
 export function describeReceipt(receipt: Receipt): string {
   if (receipt.kind === 'fill') {

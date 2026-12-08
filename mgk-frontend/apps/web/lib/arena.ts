@@ -126,3 +126,19 @@ export interface TraderProfile {
 
 export const fetchArenaTrader = (wallet: string, signal: AbortSignal) =>
   getJson<TraderProfile>(`/api/arena/traders/${wallet}`, signal);
+
+/** Day and week lengths in seconds; the indexer keeps the same season calendar. */
+export const DAY_SECONDS = 86_400;
+export const WEEK_SECONDS = 7 * DAY_SECONDS;
+/** How often an open Arena view re-reads the indexer while the tab is visible. */
+export const ARENA_REFRESH_MS = 15_000;
+
+export const shortWallet = (wallet: string) => `${wallet.slice(0, 4)}…${wallet.slice(-4)}`;
+
+/** Unix seconds as `YYYY-MM-DD HH:MM UTC`. */
+export const formatUtc = (seconds: number) => `${new Date(seconds * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC`;
+
+export function countdown(seconds: number) {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / DAY_SECONDS)}d ${Math.floor((s % DAY_SECONDS) / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}

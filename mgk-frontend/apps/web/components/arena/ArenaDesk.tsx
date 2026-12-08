@@ -15,10 +15,14 @@ import {
   type ArenaStandings,
   type SeasonRow,
   type SeasonStandings,
+  ARENA_REFRESH_MS,
+  WEEK_SECONDS,
+  countdown,
+  formatUtc,
+  shortWallet,
 } from '@/lib/arena';
 import { FAILURE_THRESHOLD, pollWhileVisible } from '@/lib/polling';
 
-const REFRESH_MS = 15_000;
 const points = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const usdCents = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -26,16 +30,10 @@ const score = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const mutedLabel = 'text-[10px] font-medium uppercase tracking-wider text-text-muted';
 const surface = 'min-w-0 rounded-md border border-border bg-surface-1';
-const short = (wallet: string) => `${wallet.slice(0, 4)}…${wallet.slice(-4)}`;
 const weekRange = (season: ArenaSeasonInfo, week: number) => {
-  const start = (season.start + (week - 1) * 604_800) * 1000;
-  return `${day.format(start)}–${day.format(start + 604_800_000)}`;
+  const start = (season.start + (week - 1) * WEEK_SECONDS) * 1000;
+  return `${day.format(start)}–${day.format(start + WEEK_SECONDS * 1000)}`;
 };
-
-function countdown(seconds: number) {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-}
 
 function Metric({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -65,7 +63,7 @@ function useArena(week: number | null, viewer: string | null) {
       }
     };
     void tick();
-    const stop = pollWhileVisible(() => void tick(), REFRESH_MS);
+    const stop = pollWhileVisible(() => void tick(), ARENA_REFRESH_MS);
     return () => {
       controller.abort();
       stop();
@@ -93,7 +91,7 @@ function useSeasonStandings(enabled: boolean, viewer: string | null) {
       }
     };
     void tick();
-    const stop = pollWhileVisible(() => void tick(), REFRESH_MS);
+    const stop = pollWhileVisible(() => void tick(), ARENA_REFRESH_MS);
     return () => {
       controller.abort();
       stop();
@@ -172,7 +170,7 @@ function ViewerPanel({ standings, wallet }: { standings: ArenaStandings; wallet:
     <aside className={`${surface} lg:sticky lg:top-3`} aria-label="Your Arena activity">
       <div className="flex min-h-10 items-center justify-between gap-2 border-b border-border px-3 py-2">
         <h2 className="text-xs font-medium">Your Arena activity</h2>
-        {wallet && <span className="font-mono text-xs text-text-muted">{short(wallet)}</span>}
+        {wallet && <span className="font-mono text-xs text-text-muted">{shortWallet(wallet)}</span>}
       </div>
       {body}
     </aside>
@@ -186,7 +184,7 @@ function StandingsTable({ standings, wallet }: { standings: ArenaStandings; wall
     <tr key={row.wallet} className={className} data-testid={own ? 'viewer-row' : undefined}>
       <td className="px-3 py-2.5 text-text-muted">{row.rank}</td>
       <td className="px-3 py-2.5">
-        <Link href={`/arena/${row.wallet}`} className="underline decoration-border-strong underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">{short(row.wallet)}</Link>
+        <Link href={`/arena/${row.wallet}`} className="underline decoration-border-strong underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">{shortWallet(row.wallet)}</Link>
         {own && <span className="ml-2 font-sans text-[10px] text-text-muted">You</span>}
         {row.disqualified && <LiquidatedBadge />}
       </td>
@@ -255,7 +253,7 @@ function SeasonViewerPanel({ standings, wallet }: { standings: SeasonStandings; 
     <aside className={`${surface} lg:sticky lg:top-3`} aria-label="Your Arena activity">
       <div className="flex min-h-10 items-center justify-between gap-2 border-b border-border px-3 py-2">
         <h2 className="text-xs font-medium">Your Arena activity</h2>
-        {wallet && <span className="font-mono text-xs text-text-muted">{short(wallet)}</span>}
+        {wallet && <span className="font-mono text-xs text-text-muted">{shortWallet(wallet)}</span>}
       </div>
       {body}
     </aside>
@@ -269,7 +267,7 @@ function SeasonTable({ standings, wallet }: { standings: SeasonStandings; wallet
     <tr key={row.wallet} className={className} data-testid={own ? 'viewer-row' : undefined}>
       <td className="px-3 py-2.5 text-text-muted">{row.rank}</td>
       <td className="px-3 py-2.5">
-        <Link href={`/arena/${row.wallet}`} className="underline decoration-border-strong underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">{short(row.wallet)}</Link>
+        <Link href={`/arena/${row.wallet}`} className="underline decoration-border-strong underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">{shortWallet(row.wallet)}</Link>
         {own && <span className="ml-2 font-sans text-[10px] text-text-muted">You</span>}
       </td>
       <td className="px-3 py-2.5 text-right font-medium">{score.format(row.arenaScore ?? 0)}</td>
@@ -334,7 +332,7 @@ function SeasonPanel({ standings, wallet }: { standings: SeasonStandings; wallet
             <p>
               Open positions are valued at the last clearing price, {usdCents.format(valuation.price)}, as of{' '}
               <time dateTime={new Date(valuation.blockTime * 1000).toISOString()}>
-                {new Date(valuation.blockTime * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC
+                {formatUtc(valuation.blockTime)}
               </time>.
             </p>
           )}
@@ -440,7 +438,7 @@ export function ArenaDesk() {
             <Metric label="Weekly pot">{points.format(season.weeklyPot)} pts</Metric>
             <Metric label={week === season.currentWeek ? 'Week closes in' : 'Scoring week'}>
               {week === season.currentWeek && week !== null
-                ? countdown(season.start + week * 604_800 - nowMs / 1000)
+                ? countdown(season.start + week * WEEK_SECONDS - nowMs / 1000)
                 : week !== null ? weekRange(season, week) : '—'}
             </Metric>
             <div className="min-w-0">

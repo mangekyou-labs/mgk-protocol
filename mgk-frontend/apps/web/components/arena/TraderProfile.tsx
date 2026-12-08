@@ -5,17 +5,14 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { PublicKey } from '@solana/web3.js';
 import { useWallet } from '@solana/wallet-adapter-react';
 
-import { fetchArenaTrader, type TraderProfile as Profile } from '@/lib/arena';
+import { ARENA_REFRESH_MS, fetchArenaTrader, formatUtc, shortWallet, type TraderProfile as Profile } from '@/lib/arena';
 import { FAILURE_THRESHOLD, pollWhileVisible } from '@/lib/polling';
 
-const REFRESH_MS = 15_000;
 const points = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const qty = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 });
 const mutedLabel = 'text-[10px] font-medium uppercase tracking-wider text-text-muted';
 const surface = 'min-w-0 rounded-md border border-border bg-surface-1';
-const short = (wallet: string) => `${wallet.slice(0, 4)}…${wallet.slice(-4)}`;
-const time = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 function isWallet(value: string) {
   try {
@@ -42,7 +39,7 @@ function useTrader(wallet: string, valid: boolean) {
       }
     };
     void tick();
-    const stop = pollWhileVisible(() => void tick(), REFRESH_MS);
+    const stop = pollWhileVisible(() => void tick(), ARENA_REFRESH_MS);
     return () => {
       controller.abort();
       stop();
@@ -146,7 +143,7 @@ export function TraderProfile({ wallet }: { wallet: string }) {
             </dl>
             {profile.referral.referredBy && (
               <p className="border-t border-border px-3 py-3 text-xs text-text-muted">
-                Referred by <Link className="font-mono text-text underline" href={`/arena/${profile.referral.referredBy}`}>{short(profile.referral.referredBy)}</Link>
+                Referred by <Link className="font-mono text-text underline" href={`/arena/${profile.referral.referredBy}`}>{shortWallet(profile.referral.referredBy)}</Link>
               </p>
             )}
           </Section>
@@ -203,7 +200,7 @@ export function TraderProfile({ wallet }: { wallet: string }) {
                       <td className="px-3 py-2.5 capitalize text-text-muted">{fill.role}</td>
                       <td className="px-3 py-2.5 text-right">{usd.format(fill.price)}</td>
                       <td className="px-3 py-2.5 text-right">{qty.format(fill.qty)}</td>
-                      <td className="px-3 py-2.5 text-right text-text-muted">{time(fill.blockTime)}</td>
+                      <td className="px-3 py-2.5 text-right text-text-muted">{formatUtc(fill.blockTime)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -220,7 +217,7 @@ export function TraderProfile({ wallet }: { wallet: string }) {
       <Link href="/arena" className="text-xs text-text-muted underline">← Back to Arena</Link>
       <div className="mb-3 mt-2 flex flex-wrap items-center gap-2.5">
         <h1 className="text-base font-semibold sm:text-lg">{viewer === wallet ? 'Your profile' : 'Trader profile'}</h1>
-        <span className="font-mono text-xs text-text-muted" title={wallet}>{short(wallet)}</span>
+        <span className="font-mono text-xs text-text-muted" title={wallet}>{shortWallet(wallet)}</span>
       </div>
       {body}
       <p className="mt-3 text-xs text-text-muted">Devnet only. Points are not a token and cannot be transferred.</p>
