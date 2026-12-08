@@ -59,6 +59,7 @@ function setViewportWidth(width: number) {
 const originalMatchMedia = window.matchMedia;
 afterEach(() => {
   window.matchMedia = originalMatchMedia;
+  vi.unstubAllGlobals();
 });
 
 describe('trade page by layout', () => {
@@ -175,4 +176,50 @@ describe('app/trade page', () => {
     expect(screen.queryByRole('tab', { name: /market/i })).toBeNull();
     expect(screen.queryByText(/commit/i)).toBeNull();
   });
+});
+
+
+it('shows each verified auction price on the normal trade route', async () => {
+  setViewportWidth(1440);
+  await mockUseWallet();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+    new Response(JSON.stringify(url.endsWith('/api/batch/current') ? {
+      batchId: '7', phase: 4, clearingPrice: '150000000',
+      bidClearingPrice: '149000000', matchedBidQty: '20',
+      askClearingPrice: '151000000', matchedAskQty: '45',
+    } : {}))));
+  render(<TradePage />);
+  const arena = await screen.findByRole('region', { name: 'Batch auction' });
+  expect(await within(arena).findByText('$149.00')).toBeVisible();
+  expect(within(arena).getByText('$151.00')).toBeVisible();
+  expect(within(arena).queryByText('$150.00')).toBeNull();
+});
+
+it.each([
+  [0, 100, 2, 'Collecting', 'Collection ends'],
+  [0, 121, 2, 'Collecting', 'Waiting for keeper'],
+  [0, 121, 0, 'Collecting', 'Waiting for orders'],
+  [1, 121, 2, 'Closed', 'Waiting for keeper'],
+  [2, 121, 2, 'Clearing', 'Matching orders'],
+  [4, 121, 2, 'Cleared', 'Awaiting settlement'],
+  [3, 121, 2, 'Settled', 'Settlement complete'],
+])('renders auction phase %s at slot %s with %s orders', async (phase, slot, totalCommitments, label, detail) => {
+  setViewportWidth(390);
+  await mockUseWallet();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+    new Response(JSON.stringify(url.endsWith('/api/batch/current') ? {
+      batchId: '7', phase, slot, totalCommitments, ts: Date.now(),
+      commitDeadlineSlot: 120, collectionWindowSlots: 60, clearingPrice: '150000000',
+      bidClearingPrice: '149000000', matchedBidQty: '20',
+      askClearingPrice: '151000000', matchedAskQty: '0',
+    } : {}))));
+  render(<TradePage />);
+  const arena = within(await screen.findByRole('region', { name: 'Batch auction' }));
+  expect(await arena.findByText(detail)).toBeVisible();
+  expect(arena.getByRole('status')).toHaveTextContent(label);
+  expect(screen.getByRole('region', { name: 'Batch auction' })).toHaveAttribute('data-layout', 'compact');
+  expect(Boolean(arena.queryByRole('timer'))).toBe(detail === 'Collection ends');
+  expect(Boolean(arena.queryByText('$149.00'))).toBe(phase === 3 || phase === 4);
+  expect(arena.queryByText('$151.00')).toBeNull();
+  expect(arena.queryByText('$150.00')).toBeNull();
 });

@@ -8,6 +8,8 @@ import { useIndexerWs } from '@/lib/chart/useIndexerWs';
 export interface PriceChartProps {
   instrumentId?: number;
   className?: string;
+  onBatch?: (data: unknown) => void;
+  onIndexerConnect?: () => void;
 }
 
 const TV_SYMBOL = 'BINANCE:SOLUSDT' as const;
@@ -33,8 +35,8 @@ function useHeight<T extends HTMLElement>() {
  * protocol, so the chart is labelled as a reference that cannot be traded.
  * It fills whatever height its parent gives it.
  */
-export function PriceChart({ instrumentId = 0, className }: PriceChartProps) {
-  const { simpleMarkers } = useIndexerWs(instrumentId);
+export function PriceChart({ instrumentId = 0, className, onBatch, onIndexerConnect }: PriceChartProps) {
+  const { simpleMarkers } = useIndexerWs(instrumentId, onBatch, onIndexerConnect);
   const [chartRef, chartHeight] = useHeight<HTMLDivElement>();
 
   return (

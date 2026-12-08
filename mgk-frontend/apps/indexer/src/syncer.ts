@@ -4,7 +4,7 @@ import { decodeArenaAttribution, type ArenaAttribution } from './arenaAttributio
 import { instructions } from '../../../packages/layout/instructions.js';
 import * as sdk from '@mgk/sdk';
 import type { Store } from './store.js';
-import { decodeBatchEvent, decodeDfbaFills, type DecodedFill as DecodedFillItem } from './decoder.js';
+import { decodeBatchEvent, decodeDfbaFills, type BatchEvent, type BatchReading, type DecodedFill as DecodedFillItem } from './decoder.js';
 import { aggregateCandles } from './aggregator.js';
 import { resultsLayout, decodeAccount } from '../../../packages/layout/index.js';
 import type { SettlementGap } from './fillHistory.js';
@@ -422,7 +422,7 @@ export interface SyncerConfig {
   /** Fallback batch poll; core log notifications refresh batch state immediately. */
   batchPollIntervalMs?: number;
   onFill?: (fill: Record<string, unknown>) => void;
-  onBatchEvent?: (event: unknown) => void;
+  onBatchEvent?: (event: BatchEvent & Pick<BatchReading, 'slot' | 'collectionWindowSlots'>) => void;
   /** Signatures replayed per atomic commit (default one listing page). */
   segmentSize?: number;
   /** Clock for retry backoff (default Date.now). */
@@ -454,6 +454,7 @@ export interface Syncer {
   triggerSync: () => Promise<void>;
   getRuntimeHealth: () => SyncerRuntimeHealth;
   getHealthTracker: () => HealthTracker;
+  getBatchReading: () => BatchReading | null;
 }
 
 export function createSyncer(config: SyncerConfig): Syncer {
@@ -548,6 +549,8 @@ export function createSyncer(config: SyncerConfig): Syncer {
     }
   }
 
+  let batchReading: BatchReading | null = null;
+
   async function readBatchState(): Promise<void> {
     try {
       const batchPdaOf = (id: bigint) => sdk.deriveBatchPda(id, corePk, {marketSeed: config.marketSeed})[0];
@@ -555,46 +558,66 @@ export function createSyncer(config: SyncerConfig): Syncer {
       // Most refreshes see the same batch move phase, so read the registry and
       // the last known batch together; a new batch costs one more read.
       const known = lastBatchId;
-      const accounts = await connection.getMultipleAccountsInfo(
+      const { context, value: accounts } = await connection.getMultipleAccountsInfoAndContext(
         known === null ? [registryPda] : [registryPda, batchPdaOf(known)]);
       const regData = accounts[0];
-      if (!regData) return;
+      if (!regData?.owner.equals(corePk)) return;
 
       const registry = sdk.state.decodeRegistry(new Uint8Array(regData.data));
       const batchId = registry.batchIdCounter - 1n;
-      if (batchId < 0n) return;
+      if (batchId < 0n || (known != null && batchId < known)) return;
 
-      const batchData = batchId === known
-        ? accounts[1]
-        : (await connection.getMultipleAccountsInfo([batchPdaOf(batchId)]))[0];
-      if (!batchData) return;
+      const address = batchPdaOf(batchId);
+      const current = batchId === known
+        ? { context, value: [accounts[1]] }
+        : await connection.getMultipleAccountsInfoAndContext([address], { minContextSlot: context.slot });
+      const batchData = current.value[0];
+      if (!batchData?.owner.equals(corePk)) return;
 
       const batch = sdk.state.decodeBatch(new Uint8Array(batchData.data));
+      if (batch.batchId !== batchId || current.context.slot < (batchReading?.slot ?? 0)) return;
 
-      lastBatch = {
-        batchId: Number(batch.batchId),
-        phase: batch.status,
-        ts: Date.now(),
+      const collectionWindowSlots = registry.tMaxSlots.toString();
+      const ts = Date.now();
+      const publish = (state: sdk.state.BatchState, slot: number) => {
+        const event = decodeBatchEvent(state);
+        if (state.batchId !== lastBatchId || state.status !== lastPhase) {
+          store.insertBatchEvent.run([
+            Number(event.batchId),
+            event.ts,
+            event.phase,
+            event.numCommitments,
+            Number(event.closeSlot),
+            Number(event.vwap) / 1e6,
+          ]);
+        }
+        onBatchEvent?.({ ...event, ts, slot, collectionWindowSlots });
+        lastBatchId = state.batchId;
+        lastPhase = state.status;
       };
 
-      if (batchId !== lastBatchId || batch.status !== lastPhase) {
-        const event = decodeBatchEvent(batch);
-        store.insertBatchEvent.run([
-          Number(event.batchId),
-          event.ts,
-          event.phase,
-          event.numCommitments,
-          Number(event.closeSlot),
-          Number(event.vwap) / 1e6,
-        ]);
-
-        if (onBatchEvent) {
-          onBatchEvent(event);
+      // Settlement opens the next batch atomically. The old batch in this
+      // same read can carry the clearing result even if Cleared was skipped.
+      const previous = accounts[1];
+      if (known != null && known + 1n === batchId && previous?.owner.equals(corePk)) {
+        const settled = sdk.state.decodeBatch(new Uint8Array(previous.data));
+        if (settled.batchId === known && settled.status === sdk.state.BatchStatus.Settled) {
+          publish(settled, context.slot);
         }
-
-        lastBatchId = batchId;
-        lastPhase = batch.status;
       }
+
+      batchReading = {
+        batch,
+        address: address.toBase58(),
+        registryAddress: registryPda.toBase58(),
+        slot: current.context.slot,
+        ts,
+        collectionWindowSlots,
+      };
+      if (batchId !== lastBatchId || batch.status !== lastPhase) {
+        lastBatch = { batchId: Number(batchId), phase: batch.status, ts };
+      }
+      publish(batch, current.context.slot);
     } catch {
       // Best-effort batch state update
     }
@@ -761,6 +784,8 @@ export function createSyncer(config: SyncerConfig): Syncer {
         inFlight,
       };
     },
+
+    getBatchReading: () => batchReading,
 
     getHealthTracker(): HealthTracker {
       return healthTracker;
