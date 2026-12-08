@@ -23,16 +23,16 @@ export function MarketHeader({ oracle, mark, collectingBatchId }: MarketHeaderPr
   return (
     <div
       data-testid="market-header"
-      className="flex h-12 shrink-0 items-center gap-5 border-b border-border bg-surface-1 px-4"
+      className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-surface-1 px-4 py-1 md:gap-x-5"
     >
       <span
         data-testid="market-selector"
-        className="text-xs font-medium uppercase tracking-wider text-text"
+        className="whitespace-nowrap text-xs font-medium uppercase tracking-wider text-text"
       >
         SOL-USD Perp
       </span>
 
-      <span className="h-5 w-px bg-border" aria-hidden="true" />
+      <span className="hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
 
       <Stat testId="stat-oracle" label="Oracle · risk">
         {oracle.state === 'unavailable' ? (
@@ -86,7 +86,7 @@ function Stat({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col leading-tight" data-testid={testId}>
+    <div className="flex flex-col whitespace-nowrap leading-tight" data-testid={testId}>
       <span className="text-[10px] uppercase tracking-wider text-text-faint">{label}</span>
       <span className="font-mono text-xs tabular-nums text-text">{children}</span>
     </div>
