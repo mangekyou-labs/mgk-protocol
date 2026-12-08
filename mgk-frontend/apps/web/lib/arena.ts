@@ -17,13 +17,15 @@ export interface ArenaRow {
   points: number;
   streak: number;
   streakMultiplier: number;
+  /** Liquidated as a victim this season; weekly points still count. */
+  disqualified: boolean;
   breakdown: { taker: number; maker: number; streakBonus: number; refereeBonus: number; referralShare: number };
 }
 
 /** The indexer answers a viewer without a weekly row with a null rank. */
 export type ArenaViewer =
   | ArenaRow
-  | { wallet: string; rank: null; points?: number; breakdown?: { referralShare: number } };
+  | { wallet: string; rank: null; disqualified?: boolean; points?: number; breakdown?: { referralShare: number } };
 
 export interface ArenaStandings {
   week: number;

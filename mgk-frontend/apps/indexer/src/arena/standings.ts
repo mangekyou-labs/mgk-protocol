@@ -72,18 +72,31 @@ function readCoverage(
   } };
 }
 
+/** Portfolios liquidated as the victim during the season, by the end of `before`; a prior season does not count. */
+function liquidatedVictims(
+  liquidations: readonly { victimPortfolio: string; blockTime: number }[], season: ArenaSeason, now: number, before: number,
+) {
+  const end = season.start + season.weeks * WEEK;
+  return new Set(liquidations
+    .filter(event => event.blockTime >= season.start && event.blockTime < end && event.blockTime <= now && event.blockTime < before)
+    .map(event => event.victimPortfolio));
+}
+
 export function readWeeklyStandings(store: Store, season: ArenaSeason, week: number, runtime: SyncerRuntimeHealth, nowMs: number) {
   const now = Math.floor(nowMs / 1000);
   const fills = store.fillHistory.getVerifiedFills(season.start, Math.min(now + 1, season.start + season.weeks * WEEK));
-  const { portfolioCreations, referrals } = store.getArenaAttribution();
+  const { portfolioCreations, liquidations, referrals } = store.getArenaAttribution();
   const weeks = scoreWeekly(season, fills, portfolioCreations, now, referrals);
   const { unmatchedPortfolios: _, ...standings } = weeks[week - 1]!;
+  const victims = liquidatedVictims(liquidations, season, now, standings.end);
+  const victimWallets = new Set(portfolioCreations.filter(item => victims.has(item.portfolio)).map(item => item.wallet));
   const { phase, permanent, coverage } = readCoverage(store, season, standings.start, standings.end, weeks.slice(0, week), runtime, now);
   // Points are official once the closed week's capture, wallet attribution and
   // referral scoring are all verified; anything earlier is an estimate.
   const scoring = phase === 'closed' && coverage.status === 'verified' ? 'official' as const : 'preview' as const;
   return { ...standings, phase, coverage, scoring,
-    rows: permanent ? [] : standings.rows,
+    rows: permanent ? [] : standings.rows.map(row => ({ ...row, disqualified: victims.has(row.portfolio) })),
+    victimWallets,
     referrals: permanent ? [] : standings.referrals,
     allocatedPoints: permanent ? null : standings.allocatedPoints };
 }
@@ -109,11 +122,24 @@ export function readSeasonStandings(store: Store, season: ArenaSeason, runtime: 
     opening: scored.opening, valuation: scored.valuation };
 }
 
-export function readTraderReferrals(store: Store, season: ArenaSeason, wallet: string, nowMs: number) {
+export function readTraderReferrals(
+  store: Store, season: ArenaSeason, wallet: string, runtime: SyncerRuntimeHealth, nowMs: number,
+) {
   const now = Math.floor(nowMs / 1000);
   const fills = store.fillHistory.getVerifiedFills(season.start, Math.min(now + 1, season.start + season.weeks * WEEK));
-  const { portfolioCreations, referrals } = store.getArenaAttribution();
+  const { portfolioCreations, liquidations, referrals } = store.getArenaAttribution();
   const weeks = scoreWeekly(season, fills, portfolioCreations, now, referrals);
+  const portfolio = portfolioCreations.find(item => item.wallet === wallet)?.portfolio ?? null;
+  const disqualified = portfolio !== null &&
+    liquidatedVictims(liquidations, season, now, season.start + season.weeks * WEEK).has(portfolio);
+  const standing = readSeasonStandings(store, season, runtime, nowMs);
+  const ranked = standing.rows.find(row => row.wallet === wallet);
+  const excluded = standing.excluded.find(row => row.wallet === wallet);
+  // Season standings are withheld until history is verified, so only the liquidation itself is reported before then.
+  const seasonStatus = standing.coverage.status !== 'verified' ? { status: 'provisional' as const, reason: null, rank: null }
+    : ranked ? { status: 'ranked' as const, reason: null, rank: ranked.rank }
+    : excluded ? { status: excluded.status, reason: excluded.reason, rank: null }
+    : { status: 'unranked' as const, reason: null, rank: null };
   const byReferee = new Map<string, number>();
   const history = weeks.map(({ week, rows, referrals: earned }) => {
     const earnedHere = earned.find(item => item.referrer === wallet);
@@ -125,7 +151,9 @@ export function readTraderReferrals(store: Store, season: ArenaSeason, wallet: s
   const referred = referrals.filter(item => item.referrer === wallet);
   return {
     wallet,
-    portfolio: portfolioCreations.find(item => item.wallet === wallet)?.portfolio ?? null,
+    portfolio,
+    disqualified,
+    season: seasonStatus,
     referral: {
       count: referred.length,
       points: [...byReferee.values()].reduce((sum, points) => sum + points, 0),

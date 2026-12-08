@@ -109,7 +109,7 @@ it('pins a ranked viewer outside the leaders with the full weekly row', async ()
 it('reports a connected viewer with no weekly rank as unranked, never with an invented rank', async () => {
   const stranger = new PublicKey(new Uint8Array(32).fill(9)).toBase58();
   const week1 = (await app.inject(`/api/arena/leaderboard?week=1&viewer=${stranger}`)).json();
-  expect(week1.viewer).toEqual({ wallet: stranger, rank: null });
+  expect(week1.viewer).toEqual({ wallet: stranger, rank: null, disqualified: false });
   // A wallet that traded in week one has no row in the empty week two.
   const week2 = (await app.inject(`/api/arena/leaderboard?week=2&viewer=${ariWallet}`)).json();
   expect(week2).toMatchObject({ rows: [], allocatedPoints: 0, viewer: { wallet: ariWallet.toBase58(), rank: null } });
