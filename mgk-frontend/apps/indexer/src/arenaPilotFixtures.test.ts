@@ -25,7 +25,7 @@ function response(captured: Captured): VersionedTransactionResponse {
 
 const core = new PublicKey(fixture.coreProgram);
 const matcher = new PublicKey(fixture.matcherProgram);
-const [seller, buyer] = fixture.posts;
+const [seller, buyer] = fixture.posts as [typeof fixture.posts[number], typeof fixture.posts[number]];
 const ledger = [...fixture.posts.map(post => response(post.transaction)), response(fixture.settlement)];
 const accounts = new Map(fixture.accounts.map(account => [account.address, {
   owner: new PublicKey(account.owner), data: Buffer.from(account.dataHex, 'hex'), lamports: 0, executable: false,
