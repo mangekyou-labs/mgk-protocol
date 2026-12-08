@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import type { Database as DB } from 'better-sqlite3';
 import bs58 from 'bs58';
 import type { ArenaAttribution, Liquidation, PortfolioCreation } from './arenaAttribution.js';
+import { createFillHistory, FILL_HISTORY_SCHEMA, type FillHistory } from './fillHistory.js';
 
 export interface SyncState {
   processedThroughSlot: number | null;
@@ -32,6 +33,7 @@ export interface AttributionCapture {
 export interface Store {
   db: DB;
   insertFill: ReturnType<DB['prepare']>;
+  fillHistory: FillHistory;
   upsertCandle: Record<string, ReturnType<DB['prepare']>>;
   insertBatchEvent: ReturnType<DB['prepare']>;
   upsertMarketState: ReturnType<DB['prepare']>;
@@ -52,7 +54,7 @@ export interface Store {
   close: () => void;
 }
 
-const SCHEMA = `
+const FILL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS fills (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   fill_index INTEGER NOT NULL DEFAULT 0,
@@ -66,11 +68,17 @@ CREATE TABLE IF NOT EXISTS fills (
   maker_pubkey BLOB NOT NULL,
   tx_signature BLOB NOT NULL,
   is_maker INTEGER NOT NULL DEFAULT 0,
+  order_id TEXT,
+  block_time INTEGER,
   UNIQUE (tx_signature, slot, batch_id, fill_index)
 );
 CREATE INDEX IF NOT EXISTS idx_fills_instrument_slot
   ON fills(instrument_id, slot DESC);
+`;
 
+const SCHEMA = `
+${FILL_SCHEMA}
+${FILL_HISTORY_SCHEMA}
 CREATE TABLE IF NOT EXISTS candles_1m (
   instrument_id INTEGER NOT NULL,
   open_ts INTEGER NOT NULL,
@@ -192,15 +200,22 @@ export function createStore(dbPath = ':memory:', deploymentIdentity?: string): S
   }
   db.pragma('journal_mode = WAL');
   db.exec(SCHEMA);
-  // Older identities collapse equal fills or settlements from different batches.
-  // Derived history is replayable: invalidate those caches and replay from start.
-  const fillSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'fills'").get() as {sql: string};
-  if (!/UNIQUE\s*\(tx_signature,\s*slot,\s*batch_id,\s*fill_index\)/.test(fillSchema.sql)) {
-    db.transaction(() => {
-      db.exec('DROP TABLE fills; DELETE FROM candles_1m; DELETE FROM candles_5m; DELETE FROM candles_1h; DELETE FROM batch_events; DELETE FROM sync_state;');
-      db.exec(SCHEMA.replace('PRAGMA journal_mode = WAL;', ''));
-    })();
-  }
+  // Rebuild older unique keys without discarding fills or the replay cursor.
+  db.transaction(() => {
+    const fillSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'fills'").get() as {sql: string};
+    const columns = new Set((db.prepare('PRAGMA table_info(fills)').all() as {name: string}[]).map(column => column.name));
+    if (!/UNIQUE\s*\(tx_signature,\s*slot,\s*batch_id,\s*fill_index\)/.test(fillSchema.sql)) {
+      db.exec('ALTER TABLE fills RENAME TO legacy_fills; DROP INDEX IF EXISTS idx_fills_instrument_slot;');
+      db.exec(FILL_SCHEMA);
+      const sharedColumns = ['id', 'fill_index', 'slot', 'batch_id', 'instrument_id', 'taker_side', 'price', 'qty',
+        'taker_pubkey', 'maker_pubkey', 'tx_signature', 'is_maker', 'order_id', 'block_time']
+        .filter(column => columns.has(column)).join(', ');
+      db.exec(`INSERT INTO fills (${sharedColumns}) SELECT ${sharedColumns} FROM legacy_fills; DROP TABLE legacy_fills;`);
+    } else {
+      if (!columns.has('order_id')) db.exec('ALTER TABLE fills ADD COLUMN order_id TEXT');
+      if (!columns.has('block_time')) db.exec('ALTER TABLE fills ADD COLUMN block_time INTEGER');
+    }
+  })();
 
   // Stores created before CloseSettledBatch lack the safe-to-close cursor.
   const syncColumns = db.prepare('PRAGMA table_info(sync_state)').all() as {name: string}[];
@@ -366,6 +381,7 @@ export function createStore(dbPath = ':memory:', deploymentIdentity?: string): S
   return {
     db,
     insertFill,
+    fillHistory: createFillHistory(db),
     upsertCandle,
     insertBatchEvent,
     upsertMarketState,

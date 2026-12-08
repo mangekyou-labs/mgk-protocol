@@ -170,8 +170,14 @@ describe('CPI settlement history through syncHistory', () => {
       legacy.close();
     }
     const migrated = createStore(dbPath);
-    expect(migrated.getSyncState().processedThroughSlot).toBeNull();
-    for (const resolution of ['1m', '5m', '1h']) expect(migrated.db.prepare(`SELECT count(*) AS n FROM candles_${resolution}`).get()).toEqual({n: 0});
+    const legacyCount = cache === 'empty disk' ? 0 : 1;
+    expect(migrated.getSyncState().processedThroughSlot).toBe(legacyCount ? 100 : null);
+    if (legacyCount) {
+      expect(migrated.db.prepare('SELECT id, qty, order_id, block_time FROM fills').all()).toEqual([
+        {id: 1, qty: 3, order_id: null, block_time: null},
+      ]);
+    }
+    for (const resolution of ['1m', '5m', '1h']) expect(migrated.db.prepare(`SELECT count(*) AS n FROM candles_${resolution}`).get()).toEqual({n: legacyCount});
     const tx = nestedTransaction();
     const secondBatch = Keypair.generate().publicKey, secondResults = Keypair.generate().publicKey;
     tx.meta.loadedAddresses.writable.push(secondBatch, secondResults);
@@ -187,6 +193,9 @@ describe('CPI settlement history through syncHistory', () => {
       expect(result.success).toBe(true); expect(result.fillsInserted).toBe(2); expect(fills.map(f => f.qty)).toEqual([3, 7]);
       const retry = await syncHistory({connection, store, corePk: core, matcherPk: matcher, cursorSlot: 99, confirmedSlot: 100});
       expect(retry.success).toBe(true); expect(retry.fillsInserted).toBe(0);
+      expect(store.db.prepare('SELECT order_id, block_time FROM fills WHERE order_id IS NOT NULL ORDER BY id').all()).toEqual([
+        {order_id: '0', block_time: 1700000000}, {order_id: '0', block_time: 1700000000},
+      ]);
     } finally {store.close(); rmSync(directory, {recursive: true, force: true});}
   });
   it('accepts unrelated transactions without requiring complete program logs', async () => {
