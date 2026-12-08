@@ -25,9 +25,11 @@ admin/oracle/keeper keys and role overrides are rejected. The current batch,
 book and maker portfolio are always derived from chain and canonical PDA seeds.
 
 Every five seconds the worker reads confirmed state through the frozen shared
-layout decoders. It maintains 100 lots (0.1 SOL) at each of three levels on each
-side: 10, 20 and 30 basis points from the validated conversion price. Bids round
-down and asks round up in micro-USD. All six quotes post atomically, always with
+layout decoders. It maintains 100 lots (0.1 SOL) at each of two levels on each
+side: 10 and 20 basis points from the validated conversion price. The matcher
+holds at most 12 live resting orders per book (`MAX_SETTLEMENT_ORDERS`) shared
+with traders, so the maker holds at most 4 and leaves 8 slots for them. Bids round
+down and asks round up in micro-USD. All four quotes post atomically, always with
 `isMaker=true`. It reuses a complete surviving ladder across batches and restarts.
 A ladder whose every level is within 5 bps of its target is kept. A larger price
 move or a partially filled ladder triggers one atomic cancel-and-replace,
@@ -50,10 +52,10 @@ mutating orders. A missing batch or malformed account produces an actionable
 retry alert and never falls back to an older batch.
 
 Before quoting, conservative checks require enough equity after unrealized losses
-for current initial margin and all six order reservations (including worst-case
+for current initial margin and all four order reservations (including worst-case
 5 bps fees). Both sides must fit the 10 SOL portfolio and 50 SOL market limits,
 and the fund must cover 0.4 times the larger open-interest side plus the entire
-new side. The default ladder requires about 0.121 SOL of idle collateral; existing
+new side. The default ladder requires about 0.081 SOL of idle collateral; existing
 positions and liquidation need additional capital. If capacity is insufficient,
 existing quotes are cancelled and `blocked` is reported. On-chain simulation and
 admission remain authoritative for concurrent changes. Operator monitoring uses
