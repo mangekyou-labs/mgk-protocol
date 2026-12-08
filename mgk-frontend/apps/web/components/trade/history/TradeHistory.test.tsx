@@ -91,6 +91,21 @@ describe('TradeHistory', () => {
     );
   });
 
+  it('links a verified fill to its receipt card and omits the link for a legacy fill', async () => {
+    const SIG = '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
+    const base = { slot: 1001, batch_id: 7, instrument_id: 0, taker_side: 0, price: 150_400_000, qty: 5_000, role: 'taker',
+      tx_signature: Buffer.from(SIG).toString('base64'), ts_estimate: 1700000000400 };
+    globalThis.fetch = mockFetchOnce({ fills: [
+      { ...base, fill_index: 2, order_id: '41' },
+      { ...base, slot: 1000, batch_id: 6, fill_index: 0, order_id: null },
+    ] });
+    render(<TradeHistory />);
+    const links = await screen.findAllByRole('link', { name: /Receipt/ });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href',
+      `/receipt?wallet=${PUBKEY}&market=0&batch=7&signature=${SIG}&index=2`);
+  });
+
   it.each(['down', 'syncing'] as const)(
     'does not present an empty history while the indexer is %s',
     async (state) => {

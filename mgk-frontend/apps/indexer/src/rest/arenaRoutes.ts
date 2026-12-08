@@ -3,6 +3,7 @@ import type { Store } from '../store.js';
 import { arenaRoutes } from './arena.js';
 import { arenaCoverageRoutes } from './arenaCoverage.js';
 import { arenaPilotRoutes } from './arenaPilot.js';
+import { arenaReceiptRoutes } from './arenaReceipts.js';
 
 type Options = Parameters<typeof arenaRoutes>[1];
 
@@ -11,4 +12,5 @@ export async function registerArenaRoutes(app: FastifyInstance, options: Options
   await arenaCoverageRoutes(app, options.store, options.getRuntimeHealth);
   await arenaRoutes(app, options);
   await arenaPilotRoutes(app, options.store, options.season);
+  await arenaReceiptRoutes(app, options.store);
 }

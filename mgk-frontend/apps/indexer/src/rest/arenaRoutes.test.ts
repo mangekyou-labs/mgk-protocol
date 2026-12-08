@@ -29,4 +29,17 @@ describe('registerArenaRoutes', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().season).not.toBeNull();
   });
+
+  it('serves receipt routes alongside the other Arena routes', async () => {
+    const app = Fastify();
+    const store = createStore();
+    try {
+      await registerArenaRoutes(app, { store, season: null, getRuntimeHealth });
+      const res = await app.inject('/api/arena/receipts/fill?wallet=bad&market=0&batch=1&signature=s&index=0');
+      expect(res.statusCode).toBe(400);
+    } finally {
+      await app.close();
+      store.close();
+    }
+  });
 });

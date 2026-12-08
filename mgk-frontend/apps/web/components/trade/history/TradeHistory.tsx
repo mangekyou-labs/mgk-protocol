@@ -4,6 +4,7 @@ import { formatTradeTime } from '@/components/trade/RecentTrades';
 import { Pill } from '@/components/common/Pill';
 import { NumberDisplay } from '@/components/common/NumberDisplay';
 import { useMyFills } from '@/lib/stores/useMyFillsStore';
+import { receiptQuery } from '@/lib/receipt';
 import { useWallet } from '@solana/wallet-adapter-react';
 
 export interface TradeHistoryProps {
@@ -95,7 +96,7 @@ export function TradeHistory({
     >
       <div
         data-testid="trade-history-header"
-        className="text-text-faint grid grid-cols-[100px_70px_70px_1fr_1fr_80px] gap-2 border-b border-border px-2 py-1 text-[10px] uppercase tracking-wider"
+        className="text-text-faint grid grid-cols-[100px_70px_70px_1fr_1fr_130px] gap-2 border-b border-border px-2 py-1 text-[10px] uppercase tracking-wider"
       >
         <div>Time</div>
         <div>Role</div>
@@ -115,7 +116,7 @@ export function TradeHistory({
               data-testid="trade-history-row"
               data-slot={f.slot}
               data-role={f.role}
-              className="fade-in hover:bg-surface-2 grid grid-cols-[100px_70px_70px_1fr_1fr_80px] items-center gap-2 border-b border-border px-2 py-0.5"
+              className="fade-in hover:bg-surface-2 grid grid-cols-[100px_70px_70px_1fr_1fr_130px] items-center gap-2 border-b border-border px-2 py-0.5"
               style={{ minHeight: '22px' }}
             >
               <div
@@ -144,15 +145,32 @@ export function TradeHistory({
               >
                 <NumberDisplay value={f.qty} kind="lots" />
               </div>
-              <a
-                data-testid="trade-history-tx-link"
-                href={explorerLink(f.tx_signature)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent text-right text-[10px] uppercase tracking-wider hover:underline"
-              >
-                {f.slot.toString().slice(-6)}↗
-              </a>
+              <div className="flex items-center justify-end gap-3 text-[10px] uppercase tracking-wider">
+                {f.order_id != null && f.fill_index !== undefined && (
+                  <a
+                    data-testid="trade-history-receipt-link"
+                    href={`/receipt?${receiptQuery({
+                      wallet: publicKey.toBase58(),
+                      market: f.instrument_id,
+                      batch: f.batch_id,
+                      signature: atob(f.tx_signature),
+                      index: f.fill_index,
+                    })}`}
+                    className="text-accent hover:underline"
+                  >
+                    Receipt
+                  </a>
+                )}
+                <a
+                  data-testid="trade-history-tx-link"
+                  href={explorerLink(f.tx_signature)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent hover:underline"
+                >
+                  {f.slot.toString().slice(-6)}↗
+                </a>
+              </div>
             </div>
           );
         })}
