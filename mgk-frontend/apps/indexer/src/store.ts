@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
 import type { Database as DB } from 'better-sqlite3';
+import bs58 from 'bs58';
+import type { ArenaAttribution, Liquidation, PortfolioCreation } from './arenaAttribution.js';
 
 export interface SyncState {
   processedThroughSlot: number | null;
@@ -15,6 +17,18 @@ export interface SyncState {
   settledThroughBatchId: bigint | null;
 }
 
+export interface ArenaReferral {
+  wallet: string;
+  portfolio: string;
+  referrer: string;
+  slot: number;
+}
+
+export interface AttributionCapture {
+  capturedFromSlot: number;
+  capturedThroughSlot: number;
+}
+
 export interface Store {
   db: DB;
   insertFill: ReturnType<DB['prepare']>;
@@ -25,6 +39,11 @@ export interface Store {
   recompute24hVolume: ReturnType<DB['prepare']>;
   insertPortfolio: ReturnType<DB['prepare']>;
   getPortfolio: ReturnType<DB['prepare']>;
+  recordArenaAttribution: (attribution: ArenaAttribution) => void;
+  recordAttributionCapture: (fromSlot: number, throughSlot: number) => void;
+  getAttributionCapture: () => AttributionCapture | null;
+  getArenaAttribution: () => { portfolioCreations: Omit<PortfolioCreation, 'referrer'>[]; referrals: ArenaReferral[]; liquidations: Liquidation[] };
+  getWalletAttributionCoverage: (fromSlot?: number, throughSlot?: number) => { complete: boolean; unmatchedPortfolios: string[] };
   getSyncState: () => SyncState;
   updateSyncSuccess: (slot: number, timestampMs: number, settledBatchId?: bigint) => void;
   updateSyncError: (timestampMs: number, message?: string | null) => void;
@@ -110,7 +129,29 @@ CREATE TABLE IF NOT EXISTS portfolios (
   user_pubkey TEXT PRIMARY KEY,
   portfolio_pubkey TEXT NOT NULL,
   created_slot INTEGER NOT NULL,
-  created_tx TEXT NOT NULL
+  created_tx TEXT NOT NULL,
+  created_block_time INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS arena_referrals (
+  wallet TEXT PRIMARY KEY REFERENCES portfolios(user_pubkey),
+  referrer TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS arena_attribution_capture (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  captured_from_slot INTEGER NOT NULL,
+  captured_through_slot INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS arena_liquidations (
+  signature TEXT NOT NULL,
+  invocation_index INTEGER NOT NULL,
+  victim_portfolio TEXT NOT NULL,
+  recipient_portfolio TEXT NOT NULL,
+  slot INTEGER NOT NULL,
+  block_time INTEGER NOT NULL,
+  PRIMARY KEY (signature, invocation_index)
 );
 
 CREATE TABLE IF NOT EXISTS sync_state (
@@ -240,6 +281,50 @@ export function createStore(dbPath = ':memory:', deploymentIdentity?: string): S
     VALUES (?, ?, ?, ?)
   `);
 
+  const portfolioColumns = db.pragma('table_info(portfolios)') as { name: string }[];
+  if (!portfolioColumns.some(column => column.name === 'created_block_time')) {
+    db.exec('ALTER TABLE portfolios ADD COLUMN created_block_time INTEGER');
+  }
+  const setPortfolioCreatedTime = db.prepare('UPDATE portfolios SET created_block_time = ? WHERE user_pubkey = ?');
+  const insertReferral = db.prepare('INSERT INTO arena_referrals (wallet, referrer) VALUES (?, ?)');
+  const insertLiquidation = db.prepare(`
+    INSERT INTO arena_liquidations (signature, invocation_index, victim_portfolio, recipient_portfolio, slot, block_time)
+    VALUES (@signature, @invocationIndex, @victimPortfolio, @recipientPortfolio, @slot, @blockTime)
+    ON CONFLICT (signature, invocation_index) DO NOTHING
+  `);
+  const upsertAttributionCapture = db.prepare<[number, number]>(`
+    INSERT INTO arena_attribution_capture (id, captured_from_slot, captured_through_slot) VALUES (1, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET
+      captured_from_slot = MIN(captured_from_slot, excluded.captured_from_slot),
+      captured_through_slot = MAX(captured_through_slot, excluded.captured_through_slot)
+    WHERE excluded.captured_from_slot <= captured_through_slot + 1
+      AND excluded.captured_through_slot >= captured_from_slot - 1
+  `);
+  const selectAttributionCapture = db.prepare<[], AttributionCapture>(`
+    SELECT captured_from_slot AS capturedFromSlot, captured_through_slot AS capturedThroughSlot
+    FROM arena_attribution_capture WHERE id = 1
+  `);
+  const selectPortfolioCreations = db.prepare<[], Omit<PortfolioCreation, 'referrer'>>(`
+    SELECT user_pubkey AS wallet, portfolio_pubkey AS portfolio, created_slot AS slot,
+      created_block_time AS blockTime, created_tx AS signature
+    FROM portfolios ORDER BY created_slot, rowid
+  `);
+  const selectReferrals = db.prepare<[], ArenaReferral>(`
+    SELECT referrals.wallet, portfolios.portfolio_pubkey AS portfolio, referrals.referrer, portfolios.created_slot AS slot
+    FROM arena_referrals AS referrals JOIN portfolios ON portfolios.user_pubkey = referrals.wallet
+    ORDER BY portfolios.created_slot, portfolios.rowid
+  `);
+  const selectLiquidations = db.prepare<[], Liquidation>(`
+    SELECT victim_portfolio AS victimPortfolio, recipient_portfolio AS recipientPortfolio,
+      slot, block_time AS blockTime, signature, invocation_index AS invocationIndex
+    FROM arena_liquidations ORDER BY slot, rowid
+  `);
+  // Each DFBA result stores the same participant in both legacy role columns.
+  const selectFillParticipants = db.prepare<[number, number], { portfolio: Buffer }>(`
+    SELECT DISTINCT taker_pubkey AS portfolio FROM fills WHERE slot BETWEEN ? AND ?
+  `);
+  const selectAttributedPortfolios = db.prepare<[], { portfolio: string }>('SELECT portfolio_pubkey AS portfolio FROM portfolios');
+
   const getPortfolio = db.prepare(`
     SELECT portfolio_pubkey FROM portfolios WHERE user_pubkey = ?
   `);
@@ -288,6 +373,26 @@ export function createStore(dbPath = ':memory:', deploymentIdentity?: string): S
     recompute24hVolume,
     insertPortfolio,
     getPortfolio,
+    recordArenaAttribution: db.transaction(({ portfolioCreations, liquidations }: ArenaAttribution) => {
+      for (const creation of portfolioCreations) {
+        const { wallet, portfolio, slot, signature, blockTime, referrer } = creation;
+        if (!insertPortfolio.run(wallet, portfolio, slot, signature).changes) continue;
+        setPortfolioCreatedTime.run(blockTime, wallet);
+        if (referrer) insertReferral.run(wallet, referrer);
+      }
+      for (const liquidation of liquidations) insertLiquidation.run(liquidation);
+    }),
+    recordAttributionCapture: (fromSlot, throughSlot) => {
+      if (throughSlot >= fromSlot) upsertAttributionCapture.run(fromSlot, throughSlot);
+    },
+    getAttributionCapture: () => selectAttributionCapture.get() ?? null,
+    getArenaAttribution: () => ({ portfolioCreations: selectPortfolioCreations.all(), referrals: selectReferrals.all(), liquidations: selectLiquidations.all() }),
+    getWalletAttributionCoverage: (fromSlot = 0, throughSlot = Number.MAX_SAFE_INTEGER) => {
+      const attributed = new Set(selectAttributedPortfolios.all().map(row => row.portfolio));
+      const unmatchedPortfolios = selectFillParticipants.all(fromSlot, throughSlot)
+        .map(row => bs58.encode(row.portfolio)).filter(portfolio => !attributed.has(portfolio)).sort();
+      return { complete: unmatchedPortfolios.length === 0, unmatchedPortfolios };
+    },
     getSyncState: () => {
       const row = selectSyncState.get() as {
         processed_through_slot: number | null;
