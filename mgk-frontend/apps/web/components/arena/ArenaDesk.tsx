@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 
@@ -102,6 +103,14 @@ function useSeasonStandings(enabled: boolean, viewer: string | null) {
   return { standings, failed };
 }
 
+function LiquidatedBadge() {
+  return (
+    <span className="ml-2 rounded border border-warn/30 bg-warn/10 px-1.5 py-0.5 font-sans text-[10px] uppercase tracking-wide text-warn">
+      Liquidated
+    </span>
+  );
+}
+
 function Breakdown({ row }: { row: ArenaRow }) {
   const { taker, maker, streakBonus, refereeBonus, referralShare } = row.breakdown;
   const lines: [string, number][] = [['Taker base', taker]];
@@ -134,6 +143,7 @@ function ViewerPanel({ standings, wallet }: { standings: ArenaStandings; wallet:
   } else if (!hasWeeklyRank(viewer)) {
     body = (
       <p className="px-3 py-4 text-xs text-text-muted" data-testid="viewer-unranked">
+        {viewer?.disqualified && <LiquidatedBadge />}
         Unranked this week. Settled fills in this week put you on the board.
         {viewer?.points ? <span className="mt-2 block font-mono tabular-nums text-text">Referral points: {points.format(viewer.points)}</span> : null}
       </p>
@@ -141,6 +151,11 @@ function ViewerPanel({ standings, wallet }: { standings: ArenaStandings; wallet:
   } else {
     body = (
       <>
+        {viewer.disqualified && (
+          <p className="border-b border-border px-3 py-3 text-xs text-text-muted">
+            <LiquidatedBadge /> Off the season board. Your weekly points still count.
+          </p>
+        )}
         <dl className="grid grid-cols-3 gap-3 border-b border-border px-3 py-4">
           <Metric label="Week rank">#{viewer.rank}</Metric>
           <Metric label="Streak">{viewer.streak}d</Metric>
@@ -171,8 +186,9 @@ function StandingsTable({ standings, wallet }: { standings: ArenaStandings; wall
     <tr key={row.wallet} className={className} data-testid={own ? 'viewer-row' : undefined}>
       <td className="px-3 py-2.5 text-text-muted">{row.rank}</td>
       <td className="px-3 py-2.5">
-        {short(row.wallet)}
+        <Link href={`/arena/${row.wallet}`} className="underline decoration-border-strong underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">{short(row.wallet)}</Link>
         {own && <span className="ml-2 font-sans text-[10px] text-text-muted">You</span>}
+        {row.disqualified && <LiquidatedBadge />}
       </td>
       <td className="px-3 py-2.5 text-right font-medium">{points.format(row.points)}</td>
       <td className="px-3 py-2.5 text-right text-text-muted">{usd.format(row.notional)}</td>
@@ -253,7 +269,7 @@ function SeasonTable({ standings, wallet }: { standings: SeasonStandings; wallet
     <tr key={row.wallet} className={className} data-testid={own ? 'viewer-row' : undefined}>
       <td className="px-3 py-2.5 text-text-muted">{row.rank}</td>
       <td className="px-3 py-2.5">
-        {short(row.wallet)}
+        <Link href={`/arena/${row.wallet}`} className="underline decoration-border-strong underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">{short(row.wallet)}</Link>
         {own && <span className="ml-2 font-sans text-[10px] text-text-muted">You</span>}
       </td>
       <td className="px-3 py-2.5 text-right font-medium">{score.format(row.arenaScore ?? 0)}</td>

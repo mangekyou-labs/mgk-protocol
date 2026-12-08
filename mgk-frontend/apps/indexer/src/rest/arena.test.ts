@@ -109,10 +109,51 @@ it('pins a ranked viewer outside the leaders with the full weekly row', async ()
 it('reports a connected viewer with no weekly rank as unranked, never with an invented rank', async () => {
   const stranger = new PublicKey(new Uint8Array(32).fill(9)).toBase58();
   const week1 = (await app.inject(`/api/arena/leaderboard?week=1&viewer=${stranger}`)).json();
-  expect(week1.viewer).toEqual({ wallet: stranger, rank: null });
+  expect(week1.viewer).toEqual({ wallet: stranger, rank: null, disqualified: false });
   // A wallet that traded in week one has no row in the empty week two.
   const week2 = (await app.inject(`/api/arena/leaderboard?week=2&viewer=${ariWallet}`)).json();
   expect(week2).toMatchObject({ rows: [], allocatedPoints: 0, viewer: { wallet: ariWallet.toBase58(), rank: null } });
+});
+
+describe('trader profile', () => {
+  const profile = async (wallet: PublicKey | string) => (await app.inject(`/api/arena/traders/${wallet}`)).json();
+
+  it('breaks season points into components that sum to the total and lists recent fills with order ids', async () => {
+    const body = await profile(ariWallet);
+    expect(body.breakdown.taker).toBeCloseTo(666.666667, 5);
+    expect(body.breakdown).toMatchObject({ maker: 0, streakBonus: 0, refereeBonus: 0, referralShare: 0 });
+    const { taker, maker, streakBonus, refereeBonus, referralShare } = body.breakdown;
+    expect(taker + maker + streakBonus + refereeBonus + referralShare).toBeCloseTo(body.points, 9);
+    expect(body.points).toBeCloseTo(666.666667, 5);
+    // The streak lapsed over the two idle weeks since the only fill.
+    expect(body).toMatchObject({ streak: 0, streakMultiplier: 1 });
+    expect(body.weeks[0]).toMatchObject({ week: 1, rank: 1, notional: 200, breakdown: { maker: 0 } });
+    expect(body.weeks[0].breakdown.taker).toBeCloseTo(666.666667, 5);
+    expect(body.fills).toEqual([{
+      orderId: '1', batchId: '1', week: 1, role: 'taker', price: 100, qty: 2, notional: 200,
+      blockTime: start, signature: 'settle',
+    }]);
+  });
+
+  it('shows a referral-only wallet its referral earnings with no fills', async () => {
+    const [referee, refereeWallet, referrer] = [17, 18, 16].map(n => new PublicKey(new Uint8Array(32).fill(n))) as [PublicKey, PublicKey, PublicKey];
+    store.recordArenaAttribution({
+      portfolioCreations: [{ wallet: refereeWallet.toBase58(), portfolio: referee.toBase58(), slot: 100, blockTime: start - 60,
+        signature: 'init2', referrer: referrer.toBase58() }],
+      liquidations: [],
+    });
+    store.fillHistory.captureFill({
+      slot: 210, batchId: 1n, instrumentId: 0, takerSide: 0, price: 100_000_000n, qty: 1_000_000n,
+      takerPubkey: referee.toBuffer(), makerPubkey: referee.toBuffer(), txSignature: 'settle', isMaker: false, fillIndex: 5,
+      orderId: 9n, blockTime: start,
+    });
+    const body = await profile(referrer);
+    expect(body.fills).toEqual([]);
+    expect(body.breakdown).toMatchObject({ taker: 0, maker: 0, streakBonus: 0 });
+    expect(body.breakdown.referralShare).toBeCloseTo(25, 5);
+    expect(body.points).toBeCloseTo(25, 5);
+    expect(body).toMatchObject({ streak: 0, streakMultiplier: 1, season: { status: 'unranked' } });
+  });
 });
 
 describe('referrals', () => {

@@ -106,6 +106,42 @@ it('marks incomplete history unavailable instead of showing ranks', async () => 
   expect(screen.getByText('Your standing is unavailable for this period.')).toBeInTheDocument();
 });
 
+it('badges a liquidated trader in the weekly table and the viewer panel while keeping their points', async () => {
+  const victim = row(2, 900, { disqualified: true });
+  const recipient = row(3, 800, { disqualified: false });
+  mocks.publicKey = new PublicKey(victim.wallet);
+  serve(() => standings(victim, [row(1, 1000), victim, recipient]));
+  render(<ArenaDesk />);
+  const table = await screen.findByRole('table');
+  const rows = within(table).getAllByRole('row');
+  expect(within(rows[2]!).getByText('Liquidated')).toBeInTheDocument();
+  expect(within(rows[2]!).getByText('900.0')).toBeInTheDocument();
+  expect(within(table).getAllByText('Liquidated')).toHaveLength(1);
+  const panel = screen.getByRole('complementary', { name: 'Your Arena activity' });
+  expect(within(panel).getByText('Liquidated')).toBeInTheDocument();
+  expect(within(panel).getByText('#2')).toBeInTheDocument();
+});
+
+it('badges an unranked liquidated viewer without hiding their referral points', async () => {
+  const stranger = wallet(99);
+  mocks.publicKey = stranger;
+  serve(() => standings({ wallet: stranger.toBase58(), rank: null, disqualified: true, points: 12, breakdown: { referralShare: 12 } }));
+  render(<ArenaDesk />);
+  const panel = await screen.findByRole('complementary', { name: 'Your Arena activity' });
+  expect(await within(panel).findByText('Liquidated')).toBeInTheDocument();
+  expect(within(panel).getByText(/Referral points: 12\.0/)).toBeInTheDocument();
+});
+
+it('shows a takeover recipient with weekly rank and no liquidation badge', async () => {
+  const recipient = row(3, 800, { disqualified: false });
+  mocks.publicKey = new PublicKey(recipient.wallet);
+  serve(() => standings(recipient, [row(1, 1000), recipient]));
+  render(<ArenaDesk />);
+  await screen.findByRole('table');
+  expect(screen.queryByText('Liquidated')).toBeNull();
+  expect(screen.getByText('#3')).toBeInTheDocument();
+});
+
 const seasonRow = (n: number, extra = {}) => ({
   rank: n, wallet: wallet(10 + n).toBase58(), portfolio: wallet(40 + n).toBase58(), status: 'ranked',
   reason: null, arenaScore: 400 - n * 10, seasonPnl: 100 - n, notional: 5000 - n * 100, points: 900 - n, streak: 3, streakMultiplier: 1.2,
@@ -181,4 +217,16 @@ it('shows a liquidated viewer as disqualified and withholds rankings until histo
   expect(await screen.findByText(/Season rankings open once/)).toBeInTheDocument();
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.getByTestId('coverage-label')).toHaveTextContent('Provisional');
+});
+
+it('links every standings row to the trader profile in both scopes', async () => {
+  const user = userEvent.setup();
+  serve(bySeason(seasonStandings(null)));
+  render(<ArenaDesk />);
+  const weekLink = await screen.findByRole('link', { name: new RegExp(wallet(11).toBase58().slice(0, 4)) });
+  expect(weekLink).toHaveAttribute('href', `/arena/${wallet(11).toBase58()}`);
+  await user.click(screen.getByRole('tab', { name: 'Season' }));
+  await screen.findByText('Season standings');
+  const seasonLink = screen.getByRole('link', { name: new RegExp(seasonRow(1).wallet.slice(0, 4)) });
+  expect(seasonLink).toHaveAttribute('href', `/arena/${seasonRow(1).wallet}`);
 });

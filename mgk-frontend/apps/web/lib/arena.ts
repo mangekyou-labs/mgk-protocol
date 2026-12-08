@@ -17,13 +17,15 @@ export interface ArenaRow {
   points: number;
   streak: number;
   streakMultiplier: number;
+  /** Liquidated as a victim this season; weekly points still count. */
+  disqualified: boolean;
   breakdown: { taker: number; maker: number; streakBonus: number; refereeBonus: number; referralShare: number };
 }
 
 /** The indexer answers a viewer without a weekly row with a null rank. */
 export type ArenaViewer =
   | ArenaRow
-  | { wallet: string; rank: null; points?: number; breakdown?: { referralShare: number } };
+  | { wallet: string; rank: null; disqualified?: boolean; points?: number; breakdown?: { referralShare: number } };
 
 export interface ArenaStandings {
   week: number;
@@ -97,3 +99,30 @@ export function fetchArenaSeasonStandings(viewer: string | null, signal: AbortSi
   if (viewer) query.set('viewer', viewer);
   return getJson<SeasonStandings>(`/api/arena/leaderboard?${query}`, signal);
 }
+
+export interface TraderBreakdown { taker: number; maker: number; streakBonus: number; refereeBonus: number; referralShare: number }
+
+export interface TraderProfile {
+  wallet: string;
+  portfolio: string | null;
+  disqualified: boolean;
+  season: {
+    status: 'ranked' | 'unranked' | 'disqualified' | 'unavailable' | 'provisional';
+    reason: string | null;
+    rank: number | null;
+  };
+  referral: { count: number; points: number; referees: { wallet: string; points: number }[]; referredBy: string | null };
+  streak: number;
+  streakMultiplier: number;
+  breakdown: TraderBreakdown;
+  points: number;
+  weeks: { week: number; points: number; rank: number | null; notional: number; breakdown: TraderBreakdown }[];
+  fills: {
+    orderId: string; batchId: string; week: number; role: 'taker' | 'maker'; price: number; qty: number;
+    notional: number; blockTime: number; signature: string;
+  }[];
+  freshness: { status: 'fresh' | 'stale' };
+}
+
+export const fetchArenaTrader = (wallet: string, signal: AbortSignal) =>
+  getJson<TraderProfile>(`/api/arena/traders/${wallet}`, signal);
