@@ -83,8 +83,9 @@ export async function arenaReceiptRoutes(app: FastifyInstance, store: Store) {
     if (!parsed) return;
     const unavailable = () => reply.code(404).send({ error: 'No verifiable position snapshot' });
     const creation = portfolioOf(parsed.wallet);
-    const settled = batchTime.get(parsed.market, parsed.batch) as { slot: number | null; blockTime: number | null };
-    if (!creation || settled.slot === null || settled.blockTime === null) return unavailable();
+    const found = batchTime.get(parsed.market, parsed.batch) as { slot: number | null; blockTime: number | null };
+    if (!creation || found.slot === null || found.blockTime === null) return unavailable();
+    const settled = { slot: found.slot, blockTime: found.blockTime };
 
     // Inventory is explained by fills alone only when capture covered the portfolio from
     // creation through the batch, with no missing settlement or liquidation in between.
