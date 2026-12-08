@@ -183,9 +183,22 @@ function seedOrders(
     b.writeBigUInt64LE(100n, 8);
     b.writeBigUInt64LE(100n, 16);
     b.writeBigInt64LE(price, 24);
-    b[50] = index < 2 ? 0 : 1;
+    b[50] = index < prices.length / 2 ? 0 : 1;
   });
 }
+test("a maker restarting with the old six-order ladder cancels first and leaves at most four live orders", async () => {
+  const f = fixture();
+  seedOrders(f, [99900000n, 99800000n, 99700000n, 100100000n, 100200000n, 100300000n]);
+  assert.equal((await (await createMakerWorker(f.options)).tick()).status, "quoted");
+  assert.equal(f.sent.length, 1);
+  const discriminators = f.sent[0].instructions
+    .filter((ix) => ix.programId.equals(f.core))
+    .map((ix) => ix.data[0]);
+  // The cancel clears all six old orders before any PostOrder lands.
+  assert.equal(discriminators[0], 13);
+  assert.equal(discriminators.slice(1).filter((d) => d === 13).length, 0);
+  assert.equal(discriminators.filter((d) => d === 20).length, 4);
+});
 test("maker restart and next batch preserve existing ladder without stacking GTCs", async () => {
   const f = fixture();
   seedOrders(f);

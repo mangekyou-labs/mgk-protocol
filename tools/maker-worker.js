@@ -27,6 +27,10 @@ const INTERVAL_MS = 5000;
 const SCAN_INTERVAL_MS = 60_000;
 // Resting quotes within this distance of the desired ladder are kept, not replaced.
 const REQUOTE_BPS = 5n;
+// Ladder depth in tenths of a percent from the oracle price. Two levels per
+// side: the matcher caps a book at 12 live orders shared with traders, so the
+// maker holds at most 4 and leaves 8 slots.
+const LADDER_LEVELS = [1n, 2n];
 const meta = (pubkey, isWritable = true, isSigner = false) => ({
   pubkey,
   isWritable,
@@ -348,9 +352,7 @@ async function createMakerWorker({
       return { status: "blocked", reason: "paused", batchId, signature };
     }
     if (batchState.status !== 0) return { status: "waiting_batch", batchId };
-    // Two levels per side: the matcher caps a book at 12 live orders shared
-    // with traders, so the maker holds at most 4 and leaves 8 slots.
-    const levels = [1n, 2n];
+    const levels = LADDER_LEVELS;
     const prices = levels.map((level) => (price * (1000n - level)) / 1000n);
     prices.push(
       ...levels.map((level) => ceil(price * (1000n + level), 1000n)),
