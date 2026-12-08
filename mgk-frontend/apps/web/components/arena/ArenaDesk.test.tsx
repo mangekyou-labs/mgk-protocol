@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { PublicKey } from '@solana/web3.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -103,4 +104,81 @@ it('marks incomplete history unavailable instead of showing ranks', async () => 
   expect(screen.getByText(/permanent gap/)).toBeInTheDocument();
   expect(screen.queryByTestId('viewer-unranked')).toBeNull();
   expect(screen.getByText('Your standing is unavailable for this period.')).toBeInTheDocument();
+});
+
+const seasonRow = (n: number, extra = {}) => ({
+  rank: n, wallet: wallet(10 + n).toBase58(), portfolio: wallet(40 + n).toBase58(), status: 'ranked',
+  reason: null, arenaScore: 400 - n * 10, seasonPnl: 100 - n, notional: 5000 - n * 100, points: 900 - n, streak: 3, streakMultiplier: 1.2,
+  ...extra,
+});
+const seasonStandings = (viewer: unknown, rows: unknown[] = [seasonRow(1), seasonRow(2)], extra = {}) => ({
+  scope: 'season', phase: 'active', scoring: 'preview',
+  coverage: { status: 'verified', reason: null, throughBlockTime: start + 60 },
+  freshness: { status: 'fresh' }, valuation: { price: 115, blockTime: start + 100, label: 'last clearing price' },
+  opening: null, rows, viewer, ...extra,
+});
+const bySeason = (season: unknown) => (params: URLSearchParams) =>
+  params.get('scope') === 'season' ? season : standings(null);
+
+it('switches between week and season standings with the valuation reference and score formula', async () => {
+  const user = userEvent.setup();
+  const scopes = vi.fn();
+  serve((params) => { scopes(params.get('scope')); return bySeason(seasonStandings(null))(params); });
+  render(<ArenaDesk />);
+  expect(await screen.findByText('Weekly standings')).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Week' })).toHaveAttribute('aria-selected', 'true');
+  await user.click(screen.getByRole('tab', { name: 'Season' }));
+  expect(await screen.findByText('Season standings')).toBeInTheDocument();
+  expect(screen.queryByText('Weekly standings')).toBeNull();
+  expect(screen.getByRole('tab', { name: 'Season' })).toHaveAttribute('aria-selected', 'true');
+  expect(scopes).toHaveBeenCalledWith('season');
+  const table = screen.getByRole('table');
+  expect(within(table).getByText('Score')).toBeInTheDocument();
+  expect(within(table).getByText('Season PnL')).toBeInTheDocument();
+  expect(within(table).getByText('$99')).toBeInTheDocument();
+  expect(screen.getByText(/last clearing price/i)).toHaveTextContent('$115.00');
+  expect(screen.getByText(/PnL × volume/)).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: 'Week' }));
+  expect(await screen.findByText('Weekly standings')).toBeInTheDocument();
+});
+
+it('pins a ranked viewer in the season table and withholds a rank when season PnL is unavailable', async () => {
+  const user = userEvent.setup();
+  const viewer = seasonRow(37);
+  mocks.publicKey = new PublicKey(viewer.wallet);
+  serve(bySeason(seasonStandings(viewer)));
+  const { unmount } = render(<ArenaDesk />);
+  await user.click(await screen.findByRole('tab', { name: 'Season' }));
+  const pinned = await screen.findByTestId('viewer-row');
+  expect(within(pinned).getByText('37')).toBeInTheDocument();
+  unmount();
+
+  serve(bySeason(seasonStandings({ wallet: viewer.wallet, rank: null, status: 'unavailable', reason: 'takeover',
+    seasonPnl: null, arenaScore: null, points: 321.5 })));
+  render(<ArenaDesk />);
+  await user.click(await screen.findByRole('tab', { name: 'Season' }));
+  const panel = await screen.findByRole('complementary', { name: 'Your Arena activity' });
+  expect(await within(panel).findByText(/Season PnL is unavailable/)).toBeInTheDocument();
+  expect(within(panel).getByText('321.5')).toBeInTheDocument();
+  expect(within(panel).queryByText(/^#\d+$/)).toBeNull();
+  expect(screen.queryByTestId('viewer-row')).toBeNull();
+});
+
+it('shows a liquidated viewer as disqualified and withholds rankings until history is verified', async () => {
+  const user = userEvent.setup();
+  const stranger = wallet(99);
+  mocks.publicKey = stranger;
+  serve(bySeason(seasonStandings({ wallet: stranger.toBase58(), rank: null, status: 'disqualified', points: 50 })));
+  const first = render(<ArenaDesk />);
+  await user.click(await screen.findByRole('tab', { name: 'Season' }));
+  expect(await screen.findByText(/liquidated this season/i)).toBeInTheDocument();
+  first.unmount();
+
+  serve(bySeason(seasonStandings({ wallet: stranger.toBase58(), rank: null, status: 'unranked' }, [],
+    { coverage: { status: 'recoverable', reason: 'liquidation-capture', throughBlockTime: null } })));
+  render(<ArenaDesk />);
+  await user.click(await screen.findByRole('tab', { name: 'Season' }));
+  expect(await screen.findByText(/Season rankings open once/)).toBeInTheDocument();
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.getByTestId('coverage-label')).toHaveTextContent('Provisional');
 });
