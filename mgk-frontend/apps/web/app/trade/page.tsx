@@ -38,6 +38,7 @@ import {
 } from '@/lib/orderLifecycle';
 import { TRADE_POLL_INTERVAL_MS } from '@/lib/protocol';
 import { useBookStore, useBookTopN } from '@/lib/stores/useBookStore';
+import { verifiedLimitFor } from '@/lib/submittedOrders';
 import { useMyFills } from '@/lib/stores/useMyFillsStore';
 import { useOrderFormStore } from '@/lib/stores/useOrderFormStore';
 import { usePortfolioPolling } from '@/lib/stores/usePortfolioStore';
@@ -230,7 +231,7 @@ export default function TradePage() {
 
   return (
     <PageFrame>
-      <FillToasts fills={myFills.fills} ready={myFills.lastFetchedAt !== null && myFills.error === null} />
+      <FillToasts fills={myFills.fills} ready={myFills.lastFetchedAt !== null && myFills.error === null} limitFor={verifiedLimitFor} />
       <MarketHeader
         oracle={market.oracle}
         mark={market.lastClear}

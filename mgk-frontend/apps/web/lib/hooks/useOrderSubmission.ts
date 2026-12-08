@@ -14,6 +14,7 @@ import * as sdk from '@mgk/sdk';
 import { useSafeTransaction } from '@/lib/hooks/useSafeTransaction';
 import { config } from '@/lib/config';
 import { resolveRegistryAddress } from '@/lib/onchainAccounts';
+import { recordSubmittedOrder } from '@/lib/submittedOrders';
 import { awaitOpenWindow, BATCH_CLOSED_MESSAGE, isBatchClosedError } from '@/lib/batchWindow';
 import {
   useOrderFormStore,
@@ -218,6 +219,7 @@ export function usePostOrder() {
         // Bind the batch only after the deployment checks, so the wallet prompt
         // opens with most of the collecting window still ahead of it.
         let batchId = 0n;
+        let invocationIndex = -1;
         const build = async (): Promise<Transaction> => {
           const open = await awaitOpenWindow({
             connection,
@@ -261,10 +263,15 @@ export function usePostOrder() {
           });
           setStatus('submitting');
 
-          return new Transaction().add(
+          const tx = new Transaction().add(
             ComputeBudgetProgram.setComputeUnitLimit({ units: CU_LIMIT_POST }),
             ix,
           );
+          // The compute-budget instruction has no inner calls, so the top-level
+          // position equals the indexer's flattened invocation index. A wallet
+          // that rewrites the transaction yields a key that never matches.
+          invocationIndex = tx.instructions.indexOf(ix);
+          return tx;
         };
 
         const sig = await safeSend(build);
@@ -274,6 +281,18 @@ export function usePostOrder() {
         // Throws on a failed, expired or unconfirmed transaction: resolving
         // here means the program accepted the order.
         await sdk.confirmSignature(connection, sig);
+
+        // Bind the limit to this confirmed placement so a fill's price
+        // improvement can be shown only for exactly this order.
+        recordSubmittedOrder({
+          signature: sig,
+          invocationIndex,
+          market: registryPda.toBase58(),
+          book: bookPda.toBase58(),
+          portfolio: portfolioPda.toBase58(),
+          side: params.side,
+          limit: Number(params.price),
+        });
 
         setStatus('done');
         clear();
