@@ -93,6 +93,7 @@ pnpm -F web lint
 
 ## Deploying the Indexer
 
-- After an indexer change merges, deploy it yourself; don't ask. Load `MIGRATE_RENDER_API_KEY` from the root `.env` (gitignored), find the `mgk-indexer` service ID with `GET https://api.render.com/v1/services?name=mgk-indexer`, then `POST /v1/services/<id>/deploys` with `{"commitId": "<merged sha>"}`. Passing the SHA deploys the right code whichever branch the service tracks.
+- After an indexer change merges, deploy it yourself; don't ask. Live services run in the backup Render workspace: load `BACKUP_RENDER_API_KEY` from the root `.env` (gitignored), find the `mgk-indexer` service ID with `GET https://api.render.com/v1/services?name=mgk-indexer`, then `POST /v1/services/<id>/deploys` with `{"commitId": "<merged sha>"}`. Passing the SHA deploys the right code whichever branch the service tracks.
 - The deploy is done when it reports `live` and the service's `/api/healthz` shows the new code's behaviour.
 - `mgk-keeper`, `mgk-oracle` and `mgk-maker` move funds; the user deploys those.
+- The old workspace's services (`MIGRATE_RENDER_API_KEY`) are suspended. Never resume or deploy them.
