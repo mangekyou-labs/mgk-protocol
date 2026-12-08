@@ -203,7 +203,7 @@ export function usePostOrder() {
         if (!instrumentAcc) {
           throw new Error('Instrument not found on-chain.');
         }
-        const fullMessage = bookFullMessage(sdk.state.decodeRestingOrders(new Uint8Array(bookAcc.data)));
+        const fullMessage = bookFullMessage(new Uint8Array(bookAcc.data));
         if (fullMessage) throw new Error(fullMessage);
         const oraclePda = sdk.state.readInstrumentOracle(
           new Uint8Array(instrumentAcc.data),
@@ -229,6 +229,11 @@ export function usePostOrder() {
             programId: config.coreProgramId,
             onWait: options.onWaiting,
           });
+          // The window wait can be long and the book may have filled meanwhile;
+          // this is the last read before the wallet sees the transaction.
+          const latestBook = await connection.getAccountInfo(bookPda, 'confirmed');
+          const stillFull = latestBook && bookFullMessage(new Uint8Array(latestBook.data));
+          if (stillFull) throw new Error(stillFull);
           const batchPda = open.batchPda;
           batchId = open.batchId;
           pinnedBatch = batchPda;
