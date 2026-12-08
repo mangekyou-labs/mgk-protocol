@@ -25,7 +25,16 @@ export interface VerifiedFill {
   block_time: number;
 }
 
+interface ReplayTime {
+  slot: number;
+  blockTime: number;
+}
+
 export const FILL_HISTORY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS replay_block_times (
+  slot INTEGER PRIMARY KEY,
+  block_time INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS fill_capture (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   captured_from_slot INTEGER NOT NULL
@@ -41,6 +50,9 @@ CREATE TABLE IF NOT EXISTS settlement_gaps (
 `;
 
 export function createFillHistory(db: Database) {
+  const recordReplayTime = db.prepare('INSERT OR IGNORE INTO replay_block_times VALUES (?, ?)');
+  const firstReplayTime = db.prepare('SELECT slot, block_time AS blockTime FROM replay_block_times WHERE slot BETWEEN ? AND ? ORDER BY slot LIMIT 1');
+  const lastReplayTime = db.prepare('SELECT slot, block_time AS blockTime FROM replay_block_times WHERE slot BETWEEN ? AND ? ORDER BY slot DESC LIMIT 1');
   const start = db.prepare('INSERT OR IGNORE INTO fill_capture VALUES (1, ?)');
   const coverage = db.prepare('SELECT captured_from_slot AS capturedFromSlot FROM fill_capture WHERE id = 1');
   const record = db.prepare(`
@@ -104,6 +116,15 @@ export function createFillHistory(db: Database) {
     },
     getVerifiedFills: (fromBlockTime: number, toBlockTime: number) =>
       verifiedFills.all(fromBlockTime, toBlockTime) as VerifiedFill[],
+    recordReplayTimes(blockTimesMs: ReadonlyMap<number, number>) {
+      for (const [slot, timeMs] of blockTimesMs) recordReplayTime.run(slot, timeMs / 1000);
+    },
+    getReplayTimeBounds(fromSlot: number, throughSlot: number) {
+      return {
+        first: (firstReplayTime.get(fromSlot, throughSlot) as ReplayTime | undefined) ?? null,
+        last: (lastReplayTime.get(fromSlot, throughSlot) as ReplayTime | undefined) ?? null,
+      };
+    },
     startCapture: (slot: number) => start.run(slot),
     getCoverage: () => ({
       capturedFromSlot: (coverage.get() as {capturedFromSlot: number} | undefined)?.capturedFromSlot ?? null,

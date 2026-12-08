@@ -33,9 +33,10 @@ describe('Header', () => {
     expect(screen.getByLabelText('mgk')).toBeInTheDocument();
   });
 
-  it('links only to the trade screen, with no Portfolio nav', () => {
+  it('links to Trade and Arena, with no Portfolio nav', () => {
     render(<Header />);
     expect(screen.getByRole('link', { name: 'Trade' })).toHaveAttribute('href', '/trade');
+    expect(screen.getByRole('link', { name: 'Arena' })).toHaveAttribute('href', '/arena');
     expect(screen.queryByRole('link', { name: 'Portfolio' })).toBeNull();
   });
 
