@@ -348,16 +348,20 @@ async function createMakerWorker({
       return { status: "blocked", reason: "paused", batchId, signature };
     }
     if (batchState.status !== 0) return { status: "waiting_batch", batchId };
-    const prices = [1n, 2n, 3n].map(
-      (level) => (price * (1000n - level)) / 1000n,
-    );
+    // Two levels per side: the matcher caps a book at 12 live orders shared
+    // with traders, so the maker holds at most 4 and leaves 8 slots.
+    const levels = [1n, 2n];
+    const prices = levels.map((level) => (price * (1000n - level)) / 1000n);
     prices.push(
-      ...[1n, 2n, 3n].map((level) => ceil(price * (1000n + level), 1000n)),
+      ...levels.map((level) => ceil(price * (1000n + level), 1000n)),
     );
-    if (prices[0] <= 0n || new Set(prices.map(String)).size !== 6)
+    if (
+      prices[0] <= 0n ||
+      new Set(prices.map(String)).size !== 2 * levels.length
+    )
       return { status: "blocked", reason: "price_resolution", batchId };
     const desired = prices.map((limit, index) => ({
-      side: index < 3 ? 0 : 1,
+      side: index < levels.length ? 0 : 1,
       price: limit,
       qty: quantityLots,
     }));
@@ -370,7 +374,7 @@ async function createMakerWorker({
       const notional = d.qty * (d.price > price ? d.price : price) * 1000000n;
       return sum + ceil(notional, price * 5n) + ceil(notional, price * 2000n);
     }, 0n);
-    const sideLots = 3n * quantityLots,
+    const sideLots = BigInt(levels.length) * quantityLots,
       largest =
         v.openInterestLong > v.openInterestShort
           ? v.openInterestLong

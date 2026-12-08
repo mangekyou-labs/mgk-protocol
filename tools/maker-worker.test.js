@@ -154,15 +154,15 @@ function fixture(marketSeed = null) {
     setBalance: (v) => (balance = v),
   };
 }
-test("maker posts an atomic three-level ladder per side at 10, 20 and 30 bps, never taker", async () => {
+test("maker posts an atomic two-level ladder per side at 10 and 20 bps, never taker, holding at most 4 live orders", async () => {
   const f = fixture();
   const result = await (await createMakerWorker(f.options)).tick();
   assert.equal(result.status, "quoted");
   const orders = f.sent[0].instructions.filter((ix) => ix.data[0] === 20);
-  assert.equal(orders.length, 6);
+  assert.equal(orders.length, 4);
   assert.deepEqual(
     orders.map((ix) => ix.data.readBigInt64LE(3)),
-    [99900000n, 99800000n, 99700000n, 100100000n, 100200000n, 100300000n],
+    [99900000n, 99800000n, 100100000n, 100200000n],
   );
   for (const ix of orders) {
     assert.equal(ix.data[2], 1);
@@ -173,14 +173,7 @@ test("maker posts an atomic three-level ladder per side at 10, 20 and 30 bps, ne
 module.exports = { fixture };
 function seedOrders(
   f,
-  prices = [
-    99900000n,
-    99800000n,
-    99700000n,
-    100100000n,
-    100200000n,
-    100300000n,
-  ],
+  prices = [99900000n, 99800000n, 100100000n, 100200000n],
 ) {
   const base = layouts.Portfolio.fields.orders[0],
     size = layouts.OrderReservation.size;
@@ -190,7 +183,7 @@ function seedOrders(
     b.writeBigUInt64LE(100n, 8);
     b.writeBigUInt64LE(100n, 16);
     b.writeBigInt64LE(price, 24);
-    b[50] = index < 3 ? 0 : 1;
+    b[50] = index < 2 ? 0 : 1;
   });
 }
 test("maker restart and next batch preserve existing ladder without stacking GTCs", async () => {
@@ -258,7 +251,7 @@ test("invalid oracle cancels all quotes and never posts, including malformed and
     );
   }
 });
-test("price changes atomically cancel old quotes and replace six levels", async () => {
+test("price changes atomically cancel old quotes and replace four levels", async () => {
   const f = fixture();
   seedOrders(f);
   f.accounts.get(String(f.oracle)).data.writeBigInt64LE(200000000n, 80);
@@ -270,7 +263,7 @@ test("price changes atomically cancel old quotes and replace six levels", async 
     f.sent[0].instructions
       .filter((ix) => ix.programId.equals(f.core))
       .map((ix) => ix.data[0]),
-    [13, 20, 20, 20, 20, 20, 20],
+    [13, 20, 20, 20, 20],
   );
 });
 test("maker acts as last-resort liquidator using canonical victim and clears own reservations first", async () => {
@@ -474,7 +467,7 @@ test('scoped maker wraps orders and rejects a manifest for a different namespace
  const seed=Keypair.generate().publicKey.toBase58(),f=fixture(seed);
  assert.equal((await (await createMakerWorker(f.options)).tick()).status,'quoted');
  const orders=f.sent[0].instructions.filter(ix=>ix.data[0]===29);
- assert.equal(orders.length,6);
+ assert.equal(orders.length,4);
  for(const ix of orders){assert.equal(ix.data[33],20);assert.deepEqual(ix.data.subarray(1,33),new PublicKey(seed).toBuffer());}
  await assert.rejects(createMakerWorker({...f.options,manifest:{...f.options.manifest,market_seed:Keypair.generate().publicKey.toBase58()}}),/Noncanonical/);
 });
