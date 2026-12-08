@@ -114,7 +114,8 @@ export function scoreSeason({ config, fills, portfolioCreations, liquidations, g
       if (creation.slot < capturedFromSlot || inventoryGap || liquidated('victimPortfolio', 0)) reason = 'opening-inventory';
       else openingQty = own.filter(fill => fill.block_time < config.start).reduce((sum, fill) => sum + signedQty(fill), 0n);
     }
-    if (!reason && !createdInSeason && (priceGap || (openingQty !== 0n && !opening))) reason = 'opening-price';
+    // A flat opening position needs no reference price.
+    if (!reason && !createdInSeason && openingQty !== 0n && (priceGap || !opening)) reason = 'opening-price';
     if (reason || !valuation) {
       traders.push({ ...base, status: 'unavailable', reason: reason ?? 'opening-price' });
       continue;

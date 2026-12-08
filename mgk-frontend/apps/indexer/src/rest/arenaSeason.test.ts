@@ -245,6 +245,17 @@ it('shows PnL unavailable when carried inventory or its opening price cannot be 
   expect((await season1(`&viewer=${beauW}`)).json().viewer).toMatchObject({ status: 'unavailable', reason: 'takeover' });
 });
 
+it('ranks a verified flat opening position without needing an opening price', async () => {
+  create(cleo, cleoW, 100, start - 4000);
+  settle(start - 3500, [[cleo, 'buy', 'taker', 100, 1], [maker, 'sell', 'maker', 100, 1]]);
+  settle(start - 3000, [[cleo, 'sell', 'taker', 100, 1], [maker, 'buy', 'maker', 100, 1]]);
+  settle(start + 10, [[cleo, 'buy', 'taker', 100, 1], [maker, 'sell', 'maker', 100, 1]]);
+  settle(start + 20, [[maker, 'buy', 'maker', 110, 1]]);
+  // A hole between the last pre-season price and the boundary leaves the reference price unverified.
+  store.fillHistory.recordGap({ batchId: '99', signature: 'hole', slot: 160, blockTime: start - 50, status: 'recoverable' });
+  expect((await season1(`&viewer=${cleoW}`)).json().viewer).toMatchObject({ status: 'ranked', seasonPnl: 10 });
+});
+
 it('refuses ranks until liquidation capture reaches back to the fills', async () => {
   const other = createStore(':memory:');
   const second = Fastify();
