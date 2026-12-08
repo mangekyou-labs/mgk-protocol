@@ -21,7 +21,7 @@ function settle(slot: number, batchId: number, signature: string, blockTime: num
   fills.forEach(({ portfolio, side, role, price, qty }, fillIndex) => {
     const auction = (side === 'buy') === (role === 'maker') ? 0 : 1;
     store.fillHistory.captureFill({
-      slot, batchId: BigInt(batchId), instrumentId: 0, takerSide: auction === 0 ? 1 : 0, price: usd(price), qty: usd(qty),
+      slot, batchId: BigInt(batchId), instrumentId: 0, takerSide: auction === 0 ? 1 : 0, price: usd(price), qty: BigInt(Math.round(qty * 1000)),
       takerPubkey: portfolio.toBuffer(), makerPubkey: portfolio.toBuffer(), txSignature: signature,
       isMaker: role === 'maker', fillIndex, orderId: BigInt(++orderId), blockTime,
     });
@@ -65,7 +65,7 @@ describe('fill receipts', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       kind: 'fill', wallet: ari.toBase58(), market: 0, batchId: 10, signature: 'sigA', fillIndex: 1,
-      side: 'buy', role: 'taker', price: 100, qty: 2.5, blockTime: T0,
+      side: 'buy', role: 'taker', price: 100, qty: 2500, blockTime: T0,
     });
   });
 
@@ -80,8 +80,8 @@ describe('fill receipts', () => {
     settle(200, 11, 'sigA', T0, [{ portfolio: ariPortfolio, side: 'sell', role: 'taker', price: 105, qty: 3 }]);
     const first = (await app.inject(fillUrl(ari, 10, 'sigA', 0))).json();
     const second = (await app.inject(fillUrl(ari, 11, 'sigA', 0))).json();
-    expect(first).toMatchObject({ batchId: 10, side: 'buy', price: 100, qty: 1 });
-    expect(second).toMatchObject({ batchId: 11, side: 'sell', price: 105, qty: 3 });
+    expect(first).toMatchObject({ batchId: 10, side: 'buy', price: 100, qty: 1000 });
+    expect(second).toMatchObject({ batchId: 11, side: 'sell', price: 105, qty: 3000 });
   });
 
   it('does not match a different settlement signature, market or an unverified legacy fill', async () => {
@@ -114,18 +114,18 @@ describe('position receipts', () => {
     settle(210, 11, 'sigB', T0 + 10, [{ portfolio: ariPortfolio, side: 'buy', role: 'taker', price: 120, qty: 1 }]);
     const res = await app.inject(positionUrl(ari, 11));
     expect(res.json()).toEqual({
-      kind: 'position', wallet: ari.toBase58(), market: 0, batchId: 11, side: 'long', size: 2, entryPrice: 110, blockTime: T0 + 10,
+      kind: 'position', wallet: ari.toBase58(), market: 0, batchId: 11, side: 'long', size: 2000, entryPrice: 110, blockTime: T0 + 10,
     });
     settle(220, 12, 'sigC', T0 + 20, [{ portfolio: ariPortfolio, side: 'sell', role: 'taker', price: 130, qty: 2 }]);
-    expect((await app.inject(positionUrl(ari, 11))).json()).toMatchObject({ size: 2, entryPrice: 110 });
+    expect((await app.inject(positionUrl(ari, 11))).json()).toMatchObject({ size: 2000, entryPrice: 110 });
     expect((await app.inject(positionUrl(ari, 12))).json()).toMatchObject({ side: 'flat', size: 0, entryPrice: null });
   });
 
   it('reports a short for a selling maker alongside the buying taker', async () => {
     settle(200, 10, 'sigA', T0, [{ portfolio: ariPortfolio, side: 'sell', role: 'maker', price: 100, qty: 1 },
       { portfolio: beauPortfolio, side: 'buy', role: 'taker', price: 100, qty: 1 }]);
-    expect((await app.inject(positionUrl(ari, 10))).json()).toMatchObject({ side: 'short', size: 1 });
-    expect((await app.inject(positionUrl(beau, 10))).json()).toMatchObject({ side: 'long', size: 1 });
+    expect((await app.inject(positionUrl(ari, 10))).json()).toMatchObject({ side: 'short', size: 1000 });
+    expect((await app.inject(positionUrl(beau, 10))).json()).toMatchObject({ side: 'long', size: 1000 });
   });
 
   it('hides a position that existing history cannot verify but keeps verified fill cards', async () => {
