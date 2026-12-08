@@ -4,11 +4,12 @@ import cors from '@fastify/cors';
 import { Connection } from '@solana/web3.js';
 import { WebSocketServer } from 'ws';
 import { createStore } from './store.js';
+import { registerArenaRoutes } from './rest/arenaRoutes.js';
 import { healthRoutes } from './rest/health.js';
 import { marketsRoutes, candlesRoutes, tradesRoutes, bookRoutes, batchRoutes, userFillsRoutes } from './rest/routes.js';
 import { portfolioRoutes } from './rest/portfolio.js';
 import { createSyncer } from './syncer.js';
-import { loadDeployment, loadMonitoring } from './config.js';
+import { loadArenaSeason, loadDeployment, loadMonitoring } from './config.js';
 import { statusRoutes } from './rest/status.js';
 import { createWsServer, broadcastFill, broadcastBatch } from './ws.js';
 import { createFallbackFetch, resolveFallbackUrl } from './rpcFallback.js';
@@ -33,6 +34,7 @@ async function main(): Promise<void> {
   await app.register(cors, { origin: true });
 
   const manifest = loadDeployment();
+  const season = loadArenaSeason(manifest.accounts.maker!);
   const store = createStore(DB_PATH, JSON.stringify(manifest));
   const monitoring = loadMonitoring();
   const CORE_PROGRAM_ID = manifest.programs.perps_core;
@@ -75,7 +77,7 @@ async function main(): Promise<void> {
       const instrumentId = typeof f.instrument_id === 'number' ? f.instrument_id : 0;
       broadcastFill(wss, instrumentId, fill);
     },
-    onBatchEvent: (event: unknown) => {
+    onBatchEvent: (event) => {
       if (!wss) return;
       broadcastBatch(wss, event);
     },
@@ -86,6 +88,7 @@ async function main(): Promise<void> {
     getRuntimeHealth: () => syncer.getRuntimeHealth(),
     tracker: syncer.getHealthTracker(),
   });
+  await registerArenaRoutes(app, { store, season, getRuntimeHealth: syncer.getRuntimeHealth });
   await statusRoutes(app, {connection, store, manifest, monitoring, cacheMs: STATUS_CACHE_MS});
   await marketsRoutes(app, store);
   await candlesRoutes(app, store);
@@ -96,12 +99,7 @@ async function main(): Promise<void> {
     coreProgramId: CORE_PROGRAM_ID,
     marketSeed:manifest.marketSeed,
   });
-  await batchRoutes(app, store, {
-    connection,
-    coreProgramId: CORE_PROGRAM_ID,
-    marketSeed: manifest.marketSeed,
-    registryAddress: manifest.accounts.registry!,
-  });
+  await batchRoutes(app, store, { getBatchReading: syncer.getBatchReading });
   await userFillsRoutes(app, store);
   await portfolioRoutes(app, store);
 

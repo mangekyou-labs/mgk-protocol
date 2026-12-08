@@ -4,6 +4,13 @@ export interface DecodedFill {
   /** The slot this fill was included in */
   slot: number;
   fillIndex: number;
+  /** Position of the settlement transaction within its slot, from the oldest-first signature listing. */
+  txPosition?: number;
+  /** Position of the SettleBatch instruction within its transaction. */
+  ixPosition?: number;
+  orderId: bigint;
+  /** Settlement block time in Unix seconds. */
+  blockTime: number | null;
   /** The batch ID */
   batchId: bigint;
   /** Instrument ID */
@@ -31,6 +38,7 @@ export function decodeDfbaFills(
   batchId: bigint,
   instrumentId: number,
   txSignature: string,
+  blockTime: number | null = null,
 ): DecodedFill[] {
   const result = sdk.state.decodeResults(data);
   if (result.batchId !== batchId)
@@ -38,6 +46,8 @@ export function decodeDfbaFills(
   return result.fills
     .map((f, fillIndex) => ({
       fillIndex,
+      orderId: f.orderId,
+      blockTime,
       slot,
       batchId,
       instrumentId,
@@ -62,19 +72,36 @@ export function decodeFills(
   throw new Error("Legacy CLOB results are unsupported");
 }
 
-/**
- * Decode batch events from a BatchState. Emits one event per observed
- * phase transition.
- */
-export interface BatchEvent {
+export function batchAuctionFields(batch: sdk.state.BatchState) {
+  return {
+    bidClearingPrice: batch.bidClearingPrice.toString(),
+    matchedBidQty: batch.matchedBidQty.toString(),
+    askClearingPrice: batch.askClearingPrice.toString(),
+    matchedAskQty: batch.matchedAskQty.toString(),
+  };
+}
+
+export interface BatchReading {
+  batch: sdk.state.BatchState;
+  address: string;
+  registryAddress: string;
+  slot: number;
+  ts: number;
+  collectionWindowSlots: string;
+}
+
+export interface BatchEvent extends ReturnType<typeof batchAuctionFields> {
   batchId: bigint;
   ts: number;
   phase: number;
   numCommitments: number;
   closeSlot: bigint;
+  commitDeadlineSlot: string;
+  totalCommitments: number;
   vwap: bigint;
 }
 
+/** Build a batch event from a confirmed Batch account. */
 export function decodeBatchEvent(batch: sdk.state.BatchState): BatchEvent {
   return {
     batchId: batch.batchId,
@@ -83,5 +110,8 @@ export function decodeBatchEvent(batch: sdk.state.BatchState): BatchEvent {
     numCommitments: batch.totalCommitments + batch.totalRevealed,
     closeSlot: batch.closeSlot,
     vwap: batch.clearingPrice,
+    commitDeadlineSlot: batch.commitDeadlineSlot.toString(),
+    totalCommitments: batch.totalCommitments,
+    ...batchAuctionFields(batch),
   };
 }

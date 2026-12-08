@@ -237,6 +237,23 @@ impl Market {
             })
     }
 
+    /// Like `send`, but keeps the transaction and its runtime metadata for a fixture.
+    fn send_capture(
+        &mut self, ix: Instruction, signers: &[&Keypair],
+    ) -> (Transaction, litesvm::types::TransactionMetadata, Clock) {
+        let mut all: Vec<&Keypair> = vec![&self.payer];
+        all.extend_from_slice(signers);
+        let tx = Transaction::new_signed_with_payer(
+            &[ComputeBudgetInstruction::set_compute_unit_limit(MAX_TX_CU), ix],
+            Some(&self.payer.pubkey()),
+            &all,
+            self.svm.latest_blockhash(),
+        );
+        let meta = self.svm.send_transaction(tx.clone()).expect("captured transaction");
+        self.svm.expire_blockhash();
+        (tx, meta, self.svm.get_sysvar::<Clock>())
+    }
+
     fn trader(&mut self) -> Trader {
         let key = Keypair::new();
         self.svm.airdrop(&key.pubkey(), USER_FUNDING).unwrap();
@@ -266,12 +283,17 @@ impl Market {
     }
 
     fn post(&mut self, trader: &Trader, side: u8, is_maker: bool, price: i64) -> Result<u64, TransactionError> {
+        let ix = self.post_ix(trader, side, is_maker, price);
+        self.send(ix, &[&trader.key])
+    }
+
+    fn post_ix(&self, trader: &Trader, side: u8, is_maker: bool, price: i64) -> Instruction {
         let mut data = vec![0u8; 21];
         data[0] = side;
         data[1] = is_maker as u8;
         data[2..10].copy_from_slice(&price.to_le_bytes());
         data[10..18].copy_from_slice(&ORDER_QTY.to_le_bytes());
-        let ix = Instruction {
+        Instruction {
             program_id: CORE_ID,
             accounts: vec![
                 AccountMeta::new(trader.portfolio, false),
@@ -285,8 +307,7 @@ impl Market {
                 AccountMeta::new_readonly(self.vault, false),
             ],
             data: with_disc(20, &data),
-        };
-        self.send(ix, &[&trader.key])
+        }
     }
 
     /// Close the collecting window (past its deadline) and run the matcher.
@@ -318,6 +339,11 @@ impl Market {
     }
 
     fn settle(&mut self, traders: &[&Trader]) -> Result<u64, TransactionError> {
+        let ix = self.settle_ix(traders);
+        self.send(ix, &[])
+    }
+
+    fn settle_ix(&self, traders: &[&Trader]) -> Instruction {
         let mut accounts = vec![
             AccountMeta::new(self.batch, false),
             AccountMeta::new(self.registry, false),
@@ -332,7 +358,7 @@ impl Market {
         accounts.push(AccountMeta::new(self.next_batch, false));
         let mut payload = vec![0u8; 4];
         payload[2..4].copy_from_slice(&(traders.len() as u16).to_le_bytes());
-        self.send(Instruction { program_id: CORE_ID, accounts, data: with_disc(8, &payload) }, &[])
+        Instruction { program_id: CORE_ID, accounts, data: with_disc(8, &payload) }
     }
 
     fn set_clock(&mut self, unix_timestamp: i64) {
@@ -450,4 +476,162 @@ fn full_batch_rejects_overflow_and_clears_and_settles_within_compute_budget() {
     for (step, cu) in [("post", max_post), ("clear", clear_cu), ("settle", settle_cu)] {
         assert!(cu < u64::from(MAX_TX_CU), "{step} used {cu} CU");
     }
+}
+
+/// Regenerate the indexer fixture by setting `MGK_LIQUIDATION_FIXTURE` to its
+/// output path and running this test against the built SBF programs.
+#[test]
+fn liquidation_transaction_fixture() {
+    let Some(dir) = sbf_dir() else { return };
+    let mut market = Market::open(&dir);
+    let seller = market.trader();
+    let victim = market.trader();
+    let recipient = market.trader();
+    market.post(&seller, SIDE_SELL, true, ORACLE_PRICE).unwrap();
+    market.post(&victim, SIDE_BUY, false, ORACLE_PRICE).unwrap();
+    market.post(&victim, SIDE_BUY, true, ORACLE_PRICE - 1).unwrap();
+    market.close_and_clear().unwrap();
+    market.settle(&[&seller, &victim]).unwrap();
+
+    // A price drop makes the settled long unhealthy.
+    let clock = market.svm.get_sysvar::<Clock>();
+    let mut oracle = oracle_account(&market.instrument, clock.unix_timestamp);
+    oracle.data[80..88].copy_from_slice(&(ORACLE_PRICE / 20).to_le_bytes());
+    market.svm.set_account(market.oracle, oracle).unwrap();
+    let liquidation = Instruction {
+        program_id: CORE_ID,
+        accounts: vec![
+            AccountMeta::new(victim.portfolio, false),
+            AccountMeta::new(market.registry, false),
+            AccountMeta::new(market.vault, false),
+            AccountMeta::new_readonly(recipient.key.pubkey(), true),
+            AccountMeta::new(recipient.portfolio, false),
+            AccountMeta::new_readonly(market.instrument, false),
+            AccountMeta::new_readonly(market.oracle, false),
+            AccountMeta::new(market.book, false),
+            AccountMeta::new_readonly(MATCHER_ID, false),
+        ],
+        data: with_disc(9, &1u16.to_le_bytes()),
+    };
+    let victim_before = market.account(&victim.portfolio);
+    let tx = Transaction::new_signed_with_payer(
+        &[ComputeBudgetInstruction::set_compute_unit_limit(MAX_TX_CU), liquidation],
+        Some(&market.payer.pubkey()),
+        &[&market.payer, &recipient.key],
+        market.svm.latest_blockhash(),
+    );
+    let meta = market.svm.send_transaction(tx.clone()).unwrap();
+    assert_ne!(market.account(&victim.portfolio), victim_before);
+
+    if let Some(output) = std::env::var_os("MGK_LIQUIDATION_FIXTURE") {
+        use serde_json::json;
+        let compiled = |ix: &solana_sdk::message::compiled_instruction::CompiledInstruction| {
+            json!({ "programIdIndex": ix.program_id_index, "accounts": ix.accounts, "data": ix.data })
+        };
+        let message = &tx.message;
+        let fixture = json!({
+            "slot": clock.slot,
+            "blockTime": clock.unix_timestamp,
+            "signature": meta.signature.to_string(),
+            "message": {
+                "accountKeys": message.account_keys.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "recentBlockhash": message.recent_blockhash.to_string(),
+                "header": {
+                    "numRequiredSignatures": message.header.num_required_signatures,
+                    "numReadonlySignedAccounts": message.header.num_readonly_signed_accounts,
+                    "numReadonlyUnsignedAccounts": message.header.num_readonly_unsigned_accounts,
+                },
+                "instructions": message.instructions.iter().map(compiled).collect::<Vec<_>>(),
+            },
+            "logMessages": meta.logs,
+            "innerInstructions": meta.inner_instructions.iter().enumerate().filter(|(_, group)| !group.is_empty())
+                .map(|(index, group)| json!({ "index": index, "instructions": group.iter().map(|ix| {
+                    let mut value = compiled(&ix.instruction);
+                    value["stackHeight"] = json!(ix.stack_height);
+                    value
+                }).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+            "expected": {
+                "victimPortfolio": victim.portfolio.to_string(),
+                "recipientPortfolio": recipient.portfolio.to_string(),
+            },
+        });
+        std::fs::write(output, format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap())).unwrap();
+    }
+}
+
+/// A transaction in the shape `getTransaction` returns, for the indexer fixtures.
+fn transaction_fixture(
+    tx: &Transaction, meta: &litesvm::types::TransactionMetadata, clock: &Clock,
+) -> serde_json::Value {
+    use serde_json::json;
+    let compiled = |ix: &solana_sdk::message::compiled_instruction::CompiledInstruction| {
+        json!({ "programIdIndex": ix.program_id_index, "accounts": ix.accounts, "data": ix.data })
+    };
+    let message = &tx.message;
+    json!({
+        "slot": clock.slot,
+        "blockTime": clock.unix_timestamp,
+        "signature": meta.signature.to_string(),
+        "message": {
+            "accountKeys": message.account_keys.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "recentBlockhash": message.recent_blockhash.to_string(),
+            "header": {
+                "numRequiredSignatures": message.header.num_required_signatures,
+                "numReadonlySignedAccounts": message.header.num_readonly_signed_accounts,
+                "numReadonlyUnsignedAccounts": message.header.num_readonly_unsigned_accounts,
+            },
+            "instructions": message.instructions.iter().map(compiled).collect::<Vec<_>>(),
+        },
+        "logMessages": meta.logs,
+        "innerInstructions": meta.inner_instructions.iter().enumerate().filter(|(_, group)| !group.is_empty())
+            .map(|(index, group)| json!({ "index": index, "instructions": group.iter().map(|ix| {
+                let mut value = compiled(&ix.instruction);
+                value["stackHeight"] = json!(ix.stack_height);
+                value
+            }).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+    })
+}
+
+/// Regenerate the Arena pilot indexer fixture by setting `MGK_PILOT_FIXTURE` to
+/// its output path and running this test against the built SBF programs. It
+/// captures two accepted PostOrder transactions and the settlement that fills
+/// them, with the Batch and Results accounts the indexer reads afterwards.
+#[test]
+fn arena_pilot_transaction_fixtures() {
+    let Some(dir) = sbf_dir() else { return };
+    let Some(output) = std::env::var_os("MGK_PILOT_FIXTURE") else { return };
+    let mut market = Market::open(&dir);
+    let seller = market.trader();
+    let buyer = market.trader();
+    let mut posts = Vec::new();
+    for (trader, side, is_maker) in [(&seller, SIDE_SELL, true), (&buyer, SIDE_BUY, false)] {
+        let ix = market.post_ix(trader, side, is_maker, ORACLE_PRICE);
+        let (tx, meta, clock) = market.send_capture(ix, &[&trader.key]);
+        posts.push(serde_json::json!({
+            "wallet": trader.key.pubkey().to_string(),
+            "portfolio": trader.portfolio.to_string(),
+            "transaction": transaction_fixture(&tx, &meta, &clock),
+        }));
+    }
+    market.close_and_clear().unwrap();
+    let ix = market.settle_ix(&[&seller, &buyer]);
+    let (tx, meta, clock) = market.send_capture(ix, &[]);
+    let account = |key: &Pubkey| {
+        let account = market.account(key);
+        serde_json::json!({
+            "address": key.to_string(), "owner": account.owner.to_string(),
+            "dataHex": account.data.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
+        })
+    };
+    let fixture = serde_json::json!({
+        "coreProgram": CORE_ID.to_string(),
+        "matcherProgram": MATCHER_ID.to_string(),
+        "book": market.book.to_string(),
+        "registry": market.registry.to_string(),
+        "batchId": 0,
+        "posts": posts,
+        "settlement": transaction_fixture(&tx, &meta, &clock),
+        "accounts": [account(&market.batch), account(&market.results)],
+    });
+    std::fs::write(output, format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap())).unwrap();
 }

@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
+import Fastify from 'fastify';
+import type { WebSocketServer } from 'ws';
+import { broadcastBatch } from './ws.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Keypair, MessageV0, PublicKey } from '@solana/web3.js';
 import { createStore } from './store.js';
 import { createSyncer, describeSyncError } from './syncer.js';
+import { arenaCoverageRoutes } from './rest/arenaCoverage.js';
+import { batchRoutes, candlesRoutes, tradesRoutes } from './rest/routes.js';
 import type { BatchEvent } from './decoder.js';
 import { layouts } from '../../../packages/layout/index.js';
 import { instructions } from '../../../packages/layout/instructions.js';
@@ -41,7 +49,8 @@ function settleTx(
   batchData.writeBigUInt64LE(batchId, 8); batchData[16] = 3;
   const resultsData = Buffer.alloc(51 + 58); resultsData[0] = 8; resultsData[1] = 1;
   resultsData.writeBigUInt64LE(batchId, 8); resultsData[16] = 1; resultsData.writeUInt16LE(1, 49);
-  resultsData.fill(22, 51, 83); resultsData.writeBigUInt64LE(qty, 91); resultsData.writeBigInt64LE(100_000_000n, 99);
+  resultsData.fill(22, 51, 83); resultsData.writeBigUInt64LE(9007199254740999n, 83);
+  resultsData.writeBigUInt64LE(qty, 91); resultsData.writeBigInt64LE(100_000_000n, 99);
   const receipt = Buffer.alloc(18); receipt.writeBigUInt64LE(batchId); receipt.writeUInt16LE(1, 8); receipt.writeBigUInt64LE(qty, 10);
   accounts.set(batch.toBase58(), {owner: corePk, data: batchData});
   accounts.set(results.toBase58(), {owner: matcherPk, data: resultsData});
@@ -69,6 +78,7 @@ function fakeRpc(ledger: LedgerTx[], options: {slot: number; firstAvailable?: nu
     slot: options.slot,
     ledger,
     firstAvailable: options.firstAvailable ?? 0,
+    finalizedReadAvailable: true,
     /** Every getSignaturesForAddress options object, in call order. */
     signatureQueries: [] as {before?: string; until?: string; limit?: number}[],
     /** Return a value (or throw) to override getTransaction for a signature; undefined falls through. */
@@ -96,6 +106,11 @@ function fakeRpc(ledger: LedgerTx[], options: {slot: number; firstAvailable?: nu
       return retained().find(t => t.signature === signature)?.response ?? null;
     },
     getAccountInfo: async (pk: PublicKey) => { count('getAccountInfo'); return options.accounts?.get(pk.toBase58()) ?? null; },
+    getMultipleAccountsInfo: async (keys: PublicKey[]) => {
+      count('getMultipleAccountsInfo');
+      if (!state.finalizedReadAvailable) throw new Error('Minimum context slot has not been reached');
+      return keys.map(key => options.accounts?.get(key.toBase58()) ?? null);
+    },
     onLogs: vi.fn().mockReturnValue(1),
     removeOnLogsListener: vi.fn().mockResolvedValue(undefined),
   };
@@ -414,6 +429,93 @@ function closeAccountsOf(tx: LedgerTx, accounts: Map<string, unknown>, which: 'b
   }
 }
 
+it('verifies a matching legacy fill when replay revisits it without inserting it again', async () => {
+  const accounts = new Map<string, unknown>();
+  const rpc = fakeRpc([settleTx('revisited', 150, 2n, 5n, accounts)], {slot: 200, accounts});
+  const store = createStore(':memory:');
+  const onFill = vi.fn();
+  const {syncer} = syncerFor(rpc, store, {onFill});
+  try {
+    store.insertFill.run([150, 2, 0, 1, 100_000_000, 5, Buffer.alloc(32, 22), Buffer.alloc(32, 22), Buffer.from('revisited'), 0, 0]);
+    expect(store.fillHistory.getVerifiedFills(1700000000, 1700000200)).toHaveLength(0);
+    await syncer.triggerSync();
+    expect(store.getSyncState().processedThroughSlot).toBe(200);
+    expect(store.fillHistory.getVerifiedFills(1700000000, 1700000200)).toMatchObject([
+      {batch_id: 2, order_id: '9007199254740999', block_time: 1700000150},
+    ]);
+    expect(onFill).not.toHaveBeenCalled();
+  } finally {
+    store.close();
+  }
+});
+
+it('restores a live backup, verifies the interval to the head, and matches uninterrupted replay', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'mgk-restore-'));
+  const livePath = join(directory, 'history.sqlite');
+  const restoredPath = join(directory, 'restored.sqlite');
+  const liveStore = createStore(livePath, 'devnet-test');
+  const accounts = new Map<string, unknown>();
+  const ledger = [settleTx('captured', 149, 1n, 3n, accounts)];
+  const rpc = fakeRpc(ledger, {slot: 149, accounts});
+  const live = syncerFor(rpc, liveStore).syncer;
+  try {
+    await live.triggerSync();
+    await liveStore.db.backup(restoredPath);
+    // Replay can no longer read this settlement's accounts. The snapshot must
+    // already contain its source fill and run from the backed-up cursor.
+    closeAccountsOf(ledger[0]!, accounts);
+    ledger.push(settleTx('after-backup', 150, 2n, 5n, accounts));
+    rpc.state.slot = 200;
+    await live.triggerSync();
+
+    const restoredStore = createStore(restoredPath, 'devnet-test');
+    const restored = syncerFor(rpc, restoredStore).syncer;
+    const liveAPI = Fastify(), restoredAPI = Fastify();
+    try {
+      await arenaCoverageRoutes(liveAPI, liveStore, live.getRuntimeHealth);
+      await arenaCoverageRoutes(restoredAPI, restoredStore, restored.getRuntimeHealth);
+      await tradesRoutes(liveAPI, liveStore);
+      await tradesRoutes(restoredAPI, restoredStore);
+      await candlesRoutes(liveAPI, liveStore);
+      await candlesRoutes(restoredAPI, restoredStore);
+      const report = async () => (await restoredAPI.inject({url: '/api/arena/coverage'})).json();
+      expect(await report()).toMatchObject({status: 'recoverable', processedThroughSlot: 149, verifiedReplayHeadSlot: null});
+
+      rpc.state.firstAvailable = 151;
+      await restored.triggerSync();
+      expect(await report()).toMatchObject({status: 'recoverable', processedThroughSlot: 149, replayHeadSlot: 200});
+      rpc.state.firstAvailable = 150;
+      rpc.state.failTransaction = signature => signature === 'after-backup' ? null : undefined;
+      await restored.triggerSync();
+      expect(await report()).toMatchObject({status: 'recoverable', processedThroughSlot: 149, verifiedReplayHeadSlot: null});
+      expect((await restoredAPI.inject({url: '/api/markets/0/trades'})).json().trades).toHaveLength(1);
+
+      rpc.state.failTransaction = null;
+      await restored.triggerSync();
+      await restored.triggerSync();
+      for (const url of ['/api/arena/coverage', '/api/markets/0/trades', '/api/markets/0/candles?resolution=1m&from=0&to=1700000200000']) {
+        const actual = await restoredAPI.inject({url});
+        expect(actual.statusCode).toBe(200);
+        expect(actual.json()).toEqual((await liveAPI.inject({url})).json());
+      }
+      expect(await report()).toMatchObject({
+        status: 'verified', capturedFromSlot: 100, processedThroughSlot: 200, verifiedReplayHeadSlot: 200, gaps: [],
+        attribution: {
+          status: 'incomplete', capturedFromSlot: 100, capturedThroughSlot: 200,
+          unmatchedPortfolios: expect.arrayContaining([expect.any(String)]),
+        },
+      });
+    } finally {
+      await liveAPI.close();
+      await restoredAPI.close();
+      restoredStore.close();
+    }
+  } finally {
+    liveStore.close();
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 describe('syncer - settlements whose accounts were closed (CloseSettledBatch)', () => {
   it('replays past a settlement whose Batch and Results were both closed without stalling', async () => {
     const accounts = new Map<string, unknown>();
@@ -427,6 +529,42 @@ describe('syncer - settlements whose accounts were closed (CloseSettledBatch)', 
     expect(fills.map(f => f.batch_id)).toEqual([2]);
     expect(store.getSyncState().processedThroughSlot).toBe(200);
     store.close();
+  });
+
+  it('reports recoverable and permanent gaps without changing earlier coverage', async () => {
+    const accounts = new Map<string, unknown>();
+    const prior = settleTx('prior', 149, 1n, 3n, accounts);
+    const closed = settleTx('closed', 150, 2n, 5n, accounts);
+    const ledger = [prior];
+    const rpc = fakeRpc(ledger, {slot: 149, accounts});
+    const {syncer, store} = syncerFor(rpc);
+    const app = Fastify();
+    await arenaCoverageRoutes(app, store, syncer.getRuntimeHealth);
+    const coverage = async () => (await app.inject({url: '/api/arena/coverage'})).json();
+    try {
+      await syncer.triggerSync();
+      expect(await coverage()).toMatchObject({status: 'verified', capturedFromSlot: 100, processedThroughSlot: 149, gaps: []});
+      ledger.push(closed);
+      rpc.state.slot = 200;
+      closeAccountsOf(closed, accounts);
+      rpc.state.finalizedReadAvailable = false;
+      await syncer.triggerSync();
+      expect(await coverage()).toMatchObject({
+        status: 'recoverable', capturedFromSlot: 100, processedThroughSlot: 149,
+        gaps: [{batchId: '2', signature: 'closed', slot: 150, blockTime: 1700000150, status: 'recoverable'}],
+      });
+      rpc.state.finalizedReadAvailable = true;
+      await syncer.triggerSync();
+      expect(await coverage()).toMatchObject({
+        status: 'incomplete', capturedFromSlot: 100, processedThroughSlot: 200,
+        gaps: [{batchId: '2', signature: 'closed', slot: 150, blockTime: 1700000150, status: 'permanent'}],
+      });
+      await syncer.triggerSync();
+      expect((await coverage()).gaps).toHaveLength(1);
+    } finally {
+      await app.close();
+      store.close();
+    }
   });
 
   it('still holds the cursor when only one of the pair is missing', async () => {
@@ -643,7 +781,7 @@ describe('syncer - lifecycle', () => {
   it('refreshes batch state when a core log notification arrives', async () => {
     const rpc = fakeRpc([], {slot: 100});
     let accountReads = 0;
-    (rpc.connection as {getMultipleAccountsInfo: unknown}).getMultipleAccountsInfo = async () => { accountReads++; return [null]; };
+    (rpc.connection as {getMultipleAccountsInfoAndContext: unknown}).getMultipleAccountsInfoAndContext = async () => { accountReads++; return { context: { slot: 100 }, value: [null] }; };
     const {syncer, store} = syncerFor(rpc);
     await syncer.start();
     await new Promise(r => setTimeout(r, 0));
@@ -657,43 +795,81 @@ describe('syncer - lifecycle', () => {
     store.close();
   });
 
-  it('a core log refreshes the known batch with one account read and records its phase change', async () => {
+  it('publishes independently decoded auction results through REST and WebSocket using the same batch refresh', async () => {
     const rpc = fakeRpc([], {slot: 100});
     const registryPk = sdk.deriveRegistryPda(corePk, {marketSeed: undefined})[0];
     const registry = Buffer.alloc(layouts.Registry.size); registry[0] = layouts.Registry.discriminator!; registry[1] = 1;
-    const batch = (id: bigint, status: number) => {
+    const batch = (id: bigint, status: number, askQty = 45n) => {
       const data = Buffer.alloc(layouts.Batch.size); data[0] = layouts.Batch.discriminator!; data[1] = 1;
       data.writeBigUInt64LE(id, 8); data[16] = status;
+      for (const [name, value] of Object.entries({
+        bidClearingPrice: 149_000_000n, matchedBidQty: 20n,
+        askClearingPrice: 151_000_000n, matchedAskQty: askQty,
+      })) {
+        data.writeBigUInt64LE(value, layouts.Batch.fields[name]![0]);
+      }
       return {owner: corePk, data};
     };
     const chain = new Map<string, unknown>();
-    const setChain = (counter: bigint, status: number) => {
+    const setChain = (counter: bigint, status: number, askQty?: bigint) => {
       registry.writeBigUInt64LE(counter, 44);
       chain.set(registryPk.toBase58(), {owner: corePk, data: registry});
-      chain.set(sdk.deriveBatchPda(counter - 1n, corePk, {marketSeed: undefined})[0].toBase58(), batch(counter - 1n, status));
+      chain.set(sdk.deriveBatchPda(counter - 1n, corePk, {marketSeed: undefined})[0].toBase58(), batch(counter - 1n, status, askQty));
     };
     const reads: PublicKey[][] = [];
-    (rpc.connection as {getMultipleAccountsInfo: unknown}).getMultipleAccountsInfo = async (keys: PublicKey[]) => {
+    (rpc.connection as {getMultipleAccountsInfoAndContext: unknown}).getMultipleAccountsInfoAndContext = async (keys: PublicKey[]) => {
       reads.push(keys);
-      return keys.map(k => chain.get(k.toBase58()) ?? null);
+      return { context: { slot: 100 }, value: keys.map(k => chain.get(k.toBase58()) ?? null) };
     };
     const events: BatchEvent[] = [];
+    const send = vi.fn();
+    const sockets = { clients: [{ readyState: 1, OPEN: 1, send }] } as unknown as WebSocketServer;
+    const app = Fastify();
     const store = createStore(':memory:');
     const syncer = createSyncer({connection: rpc.connection, store, coreProgramId: corePk.toBase58(),
-      matcherProgramId: matcherPk.toBase58(), startSlot: 100, onBatchEvent: e => events.push(e as BatchEvent)});
+      matcherProgramId: matcherPk.toBase58(), startSlot: 100, onBatchEvent: event => {
+        events.push(event);
+        broadcastBatch(sockets, event);
+      }});
+    await batchRoutes(app, store, { getBatchReading: syncer.getBatchReading });
     setChain(8n, 0);
     await syncer.start();
     await new Promise(r => setTimeout(r, 0));
 
-    setChain(8n, 1);
-    reads.length = 0;
-    const onLogs = (rpc.connection as unknown as {onLogs: ReturnType<typeof vi.fn>}).onLogs;
-    (onLogs.mock.calls[0]![1] as () => void)();
-    await new Promise(r => setTimeout(r, 0));
+    const refresh = async () => {
+      reads.length = 0;
+      const onLogs = (rpc.connection as unknown as {onLogs: ReturnType<typeof vi.fn>}).onLogs;
+      (onLogs.mock.calls[0]![1] as () => void)();
+      await new Promise(r => setTimeout(r, 0));
+    };
+    const matched = {
+      batchId: '7', phase: 4,
+      bidClearingPrice: '149000000', matchedBidQty: '20',
+      askClearingPrice: '151000000', matchedAskQty: '45',
+    };
+    const current = async () => (await app.inject('/api/batch/current')).json();
+    const frame = () => JSON.parse(send.mock.lastCall![0]).data;
 
+    setChain(8n, 4);
+    await refresh();
+    expect(frame()).toMatchObject(matched);
+    expect(await current()).toMatchObject(matched);
     expect(reads).toHaveLength(1);
-    expect(events.map(e => [e.batchId, e.phase])).toEqual([[7n, 0], [7n, 1]]);
+
+    setChain(8n, 3, 0n);
+    await refresh();
+    const unmatched = { ...matched, phase: 3, matchedAskQty: '0' };
+    expect(frame()).toMatchObject(unmatched);
+    expect(await current()).toMatchObject(unmatched);
+    expect(reads).toHaveLength(1);
+
+    setChain(9n, 0);
+    await refresh();
+    expect(reads).toHaveLength(2);
+    expect(events.map(e => [e.batchId, e.phase])).toEqual([[7n, 0], [7n, 4], [7n, 3], [7n, 3], [8n, 0]]);
+    expect(await current()).toMatchObject({ batchId: '8', phase: 0 });
     await syncer.stop();
+    await app.close();
     store.close();
   });
 

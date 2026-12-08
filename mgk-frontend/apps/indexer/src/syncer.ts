@@ -1,12 +1,15 @@
 import { Connection, PublicKey, type ConfirmedSignatureInfo, type VersionedTransactionResponse } from '@solana/web3.js';
 import { coreInvocations } from './coreInvocations.js';
+import { capturePilotOrders, pilotBook, type PilotBookEvent } from './arena/pilotCapture.js';
+import { decodeArenaAttribution, type ArenaAttribution } from './arenaAttribution.js';
 import { instructions } from '../../../packages/layout/instructions.js';
 import * as sdk from '@mgk/sdk';
 import type { Store } from './store.js';
-import { decodeBatchEvent, decodeDfbaFills } from './decoder.js';
+import { decodeBatchEvent, decodeDfbaFills, type BatchEvent, type BatchReading, type DecodedFill as DecodedFillItem } from './decoder.js';
 import { aggregateCandles } from './aggregator.js';
 import { resultsLayout, decodeAccount } from '../../../packages/layout/index.js';
-import { settledBatchId, settlementQuantities } from './settlementReceipt.js';
+import type { SettlementGap } from './fillHistory.js';
+import { closedSettlementReceipt, settlementQuantities } from './settlementReceipt.js';
 import { createHealthTracker, type HealthTracker } from './healthTracker.js';
 
 /** Provider maximum for one getSignaturesForAddress page. */
@@ -65,6 +68,8 @@ export interface ReplayBacklog {
   listingDone: boolean;
   /** Uncommitted signatures, oldest first; filled when listing is done. */
   pending: ConfirmedSignatureInfo[];
+  /** In-slot position of each pending signature, from the oldest-first listing (the canonical settlement order). */
+  txPositions: Map<string, number>;
   /**
    * Transactions fetched for the uncommitted segment, by signature. A retry after a
    * failure (usually a 429) fetches only what is missing instead of the whole segment.
@@ -75,7 +80,7 @@ export interface ReplayBacklog {
 type FetchedTransaction = NonNullable<Awaited<ReturnType<Connection['getTransaction']>>>;
 
 export function newBacklog(cursorSlot: number, until: string | null, confirmedSlot: number): ReplayBacklog {
-  return {until, cursorSlot, confirmedSlot, listed: [], newestSeen: null, listingDone: false, pending: [], fetched: new Map()};
+  return {until, cursorSlot, confirmedSlot, listed: [], newestSeen: null, listingDone: false, pending: [], txPositions: new Map(), fetched: new Map()};
 }
 
 export interface SyncHistoryResult {
@@ -89,20 +94,6 @@ export interface SyncHistoryResult {
   /** Work left after a failure, to pass back on retry; null once caught up. */
   backlog: ReplayBacklog | null;
   error?: unknown;
-}
-
-export interface DecodedFillItem {
-  slot: number;
-  fillIndex: number;
-  batchId: bigint;
-  instrumentId: number;
-  takerSide: number;
-  price: bigint;
-  qty: bigint;
-  takerPubkey: Uint8Array;
-  makerPubkey: Uint8Array;
-  txSignature: string;
-  isMaker: boolean;
 }
 
 /**
@@ -145,6 +136,12 @@ async function listNewSignatures(connection: Connection, corePk: PublicKey, back
   if (!backlog.listingDone) {
     backlog.listingDone = true;
     backlog.pending = backlog.listed.slice().reverse();
+    const perSlot = new Map<number, number>();
+    for (const {signature, slot} of backlog.pending) {
+      const position = perSlot.get(slot) ?? 0;
+      backlog.txPositions.set(signature, position);
+      perSlot.set(slot, position + 1);
+    }
   }
 }
 
@@ -177,20 +174,25 @@ async function mapBounded<T, R>(items: T[], limit: number, fn: (item: T) => Prom
  * Its own receipt names the batch it settled; the gone Batch account must be that
  * batch's PDA, and that batch's Results PDA must be one of the instruction's accounts
  * and gone too. Both PDAs are derived for the selected market, or with legacy seeds
- * when none is selected. Returns the batch id, or null when the Results account still
- * exists (not a closed pair).
+ * when none is selected. Returns null when the Results account still exists.
  */
 async function closedSettlement(
   params: SyncHistoryParams, ix: {logs: string[]; accountKeyIndexes: number[]}, staticKeys: PublicKey[], batchPk: PublicKey,
-): Promise<bigint | null> {
+): Promise<{batchId: bigint; resultsPk: PublicKey; quantities: bigint[]} | null> {
   const { connection, corePk, matcherPk, marketSeed } = params;
-  const batchId = settledBatchId(ix.logs, corePk.toBase58());
+  const {batchId, quantities} = closedSettlementReceipt(ix.logs, corePk.toBase58());
   const context = {marketSeed: marketSeed ?? undefined, coreProgramId: corePk};
   if (!sdk.deriveBatchPda(batchId, corePk, context)[0].equals(batchPk)) throw new Error('Settlement batch does not match its receipt');
   const resultsPk = sdk.deriveResultsPda(batchId, matcherPk, context)[0];
   if (!ix.accountKeyIndexes.some(i => staticKeys[i]?.equals(resultsPk))) throw new Error('Settlement missing results address');
   if (await connection.getAccountInfo(resultsPk, 'confirmed')) return null;
-  return batchId;
+  return {batchId, resultsPk, quantities};
+}
+
+interface SettlementCapture {
+  batchId: bigint;
+  signature: string;
+  gap?: SettlementGap;
 }
 
 /**
@@ -198,14 +200,18 @@ async function closedSettlement(
  * every batch it settled (closed or not) is appended to `settled`.
  */
 async function decodeTransaction(
-  params: SyncHistoryParams, txResp: VersionedTransactionResponse, slot: number, signature: string, settled: bigint[],
+  params: SyncHistoryParams, txResp: VersionedTransactionResponse, slot: number, signature: string, settled: SettlementCapture[],
+  attribution: ArenaAttribution, pilotEvents: PilotBookEvent[], txPosition: number,
 ): Promise<DecodedFillItem[]> {
   const { connection, corePk, matcherPk } = params;
   if (!txResp.meta) throw new Error('Transaction metadata unavailable');
   if (txResp.meta.err) return [];
   const decoded: DecodedFillItem[] = [];
   const msg = txResp.transaction.message;
-  for (const ix of coreInvocations(msg, txResp.meta, corePk, params.marketSeed)) {
+  const invocations = coreInvocations(msg, txResp.meta, corePk, params.marketSeed);
+  decodeArenaAttribution(invocations, msg, corePk, params.marketSeed, slot, txResp.blockTime ?? null, signature, attribution);
+  capturePilotOrders(pilotBook(corePk, matcherPk, params.marketSeed), txResp, signature, invocations, pilotEvents);
+  for (const [ixPosition, ix] of invocations.entries()) {
     if (!ix.success || ix.data[0] !== instructions.core.SettleBatch.disc) continue;
     const staticKeys = Array.from({length: ix.keys.length}, (_, i) => ix.keys.get(i)!);
 
@@ -217,9 +223,24 @@ async function decodeTransaction(
       // CloseSettledBatch closes a settled Batch together with its Results.
       // Only that pair counts as closed; the fills are no longer readable on
       // chain (the receipt carries quantities only), so the settle is skipped.
-      const closedId = await closedSettlement(params, ix, staticKeys, batchPk);
-      if (closedId === null) throw new Error('Settlement batch unavailable');
-      settled.push(closedId);
+      const closed = await closedSettlement(params, ix, staticKeys, batchPk);
+      if (closed === null) throw new Error('Settlement batch unavailable');
+      const {batchId, resultsPk, quantities} = closed;
+      if (params.store.fillHistory.hasSettlementFills(signature, slot, batchId, quantities)) {
+        settled.push({batchId, signature});
+        continue;
+      }
+      const gap: SettlementGap = {batchId: batchId.toString(), signature, slot, blockTime: txResp.blockTime ?? null, status: 'recoverable'};
+      // A confirmed read can land before account closure is finalized. Until
+      // finalized absence is established, hold this segment for another read.
+      const finalized = await connection.getMultipleAccountsInfo(
+        [batchPk, resultsPk], {commitment: 'finalized', minContextSlot: slot},
+      ).catch(() => null);
+      if (finalized?.length !== 2 || !finalized.every(account => account === null)) {
+        params.store.fillHistory.recordGap(gap);
+        throw new Error('Settlement account closure is not yet verified; cursor held for retry');
+      }
+      settled.push({batchId, signature, gap: {...gap, status: 'permanent'}});
       continue;
     }
     if (!batchInfo.owner.equals(corePk)) throw new Error('Settlement batch unavailable or wrong owner');
@@ -242,37 +263,25 @@ async function decodeTransaction(
     // Wire offsets come from the frozen shared results contract.
     const view = new DataView(adjusted.buffer);
     for (let i = 0; i < quantities.length; i++) view.setBigUint64(resultsLayout.headerSize + i * resultsLayout.fillSize + 40, quantities[i]!, true);
-    if (txResp.blockTime == null) throw new Error('Settlement block time unavailable');
-    decoded.push(...decodeDfbaFills(adjusted, slot, batch.batchId, 0, signature));
-    settled.push(batch.batchId);
+    if (txResp.blockTime == null || !Number.isSafeInteger(txResp.blockTime)) throw new Error('Settlement block time unavailable');
+    decoded.push(...decodeDfbaFills(adjusted, slot, batch.batchId, 0, signature, txResp.blockTime)
+      .map(fill => ({...fill, txPosition, ixPosition})));
+    settled.push({batchId: batch.batchId, signature});
   }
   return decoded;
 }
 
-/** Commit fills, candles and both cursors atomically; broadcast only newly inserted fills. */
+/** Commit fills, candles, attribution and both cursors atomically; broadcast only newly inserted fills. */
 function commitSegment(
-  store: Store, fills: DecodedFillItem[], blockTimes: Map<number, number>, cursorSlot: number,
-  onFill?: (fill: Record<string, unknown>) => void, settled: bigint[] = [],
+  store: Store, fills: DecodedFillItem[], blockTimes: Map<number, number>, cursorSlot: number, captureFromSlot: number,
+  onFill?: (fill: Record<string, unknown>) => void, settled: SettlementCapture[] = [], attribution?: ArenaAttribution, pilotEvents: PilotBookEvent[] = [],
 ): number {
-  const settledThrough = settled.reduce<bigint | undefined>((max, id) => max === undefined || id > max ? id : max, undefined);
+  const settledThrough = settled.reduce<bigint | undefined>((max, {batchId}) => max === undefined || batchId > max ? batchId : max, undefined);
   const newlyInsertedFills: DecodedFillItem[] = [];
   const now = Date.now();
   store.db.transaction(() => {
     for (const fill of fills) {
-      const info = store.insertFill.run([
-        fill.slot,
-        Number(fill.batchId),
-        fill.instrumentId,
-        fill.takerSide,
-        Number(fill.price),
-        Number(fill.qty),
-        Buffer.from(fill.takerPubkey),
-        Buffer.from(fill.makerPubkey),
-        Buffer.from(fill.txSignature, 'utf-8'),
-        fill.isMaker ? 1 : 0,
-        fill.fillIndex,
-      ]);
-      if (info.changes > 0) {
+      if (store.fillHistory.captureFill(fill)) {
         newlyInsertedFills.push(fill);
         aggregateCandles(store, [{
           instrumentId: fill.instrumentId,
@@ -282,6 +291,15 @@ function commitSegment(
         }]);
       }
     }
+    if (attribution) store.recordArenaAttribution(attribution);
+    store.pilot.record(pilotEvents, blockTimes.size ? Math.max(...blockTimes.values()) / 1000 : null);
+    store.recordAttributionCapture(captureFromSlot, cursorSlot);
+    for (const {batchId, signature, gap} of settled) {
+      if (gap) store.fillHistory.recordGap(gap);
+      else store.fillHistory.resolveGap(signature, batchId);
+    }
+    store.fillHistory.recordReplayTimes(blockTimes);
+    if (cursorSlot >= captureFromSlot) store.fillHistory.startCapture(captureFromSlot);
     store.updateSyncSuccess(cursorSlot, now, settledThrough);
   })();
 
@@ -317,6 +335,7 @@ export async function syncHistory(params: SyncHistoryParams): Promise<SyncHistor
   const segmentSize = Math.max(1, params.segmentSize ?? SIGNATURE_PAGE_LIMIT);
   const backlog = params.backlog ?? newBacklog(params.cursorSlot, params.untilSignature ?? null, params.confirmedSlot);
   const {confirmedSlot} = backlog;
+  const captureFromSlot = backlog.cursorSlot + 1;
   let cursorSlot = backlog.cursorSlot;
   let newestSignature = params.untilSignature ?? backlog.until;
   let committedSlot: number | null = null;
@@ -329,7 +348,7 @@ export async function syncHistory(params: SyncHistoryParams): Promise<SyncHistor
     if (pending.length === 0) {
       newestSignature = backlog.newestSeen ?? newestSignature;
       cursorSlot = Math.max(cursorSlot, confirmedSlot);
-      commitSegment(store, [], new Map(), cursorSlot);
+      commitSegment(store, [], new Map(), cursorSlot, captureFromSlot);
       return {success: true, txsProcessed, fillsInserted, newestSignature, committedSlot: cursorSlot, backlog: null};
     }
 
@@ -348,15 +367,18 @@ export async function syncHistory(params: SyncHistoryParams): Promise<SyncHistor
       });
 
       const fills: DecodedFillItem[] = [];
-      const settled: bigint[] = [];
+      const settled: SettlementCapture[] = [];
       const blockTimes = new Map<number, number>();
+      const attribution: ArenaAttribution = { portfolioCreations: [], liquidations: [] };
+      const pilotEvents: PilotBookEvent[] = [];
       for (let i = 0; i < committed.length; i++) {
         const entry = committed[i]!;
         const tx = txs[i];
         if (!tx) throw new Error(`Transaction ${entry.signature} unavailable; cursor held for retry`);
         if (tx.slot !== entry.slot) throw new Error(`Transaction ${entry.signature} slot mismatch`);
-        if (tx.blockTime != null) blockTimes.set(entry.slot, tx.blockTime * 1000);
-        fills.push(...await decodeTransaction(params, tx, entry.slot, entry.signature, settled));
+        if (tx.blockTime != null && Number.isSafeInteger(tx.blockTime)) blockTimes.set(entry.slot, tx.blockTime * 1000);
+        fills.push(...await decodeTransaction(params, tx, entry.slot, entry.signature, settled, attribution, pilotEvents,
+          backlog.txPositions.get(entry.signature)!));
       }
 
       // A slot may straddle segments; only commit through the last complete slot.
@@ -366,7 +388,7 @@ export async function syncHistory(params: SyncHistoryParams): Promise<SyncHistor
         ? Math.max(confirmedSlot, last.slot)
         : following.slot === last.slot ? last.slot - 1 : last.slot;
       cursorSlot = Math.max(cursorSlot, throughSlot);
-      fillsInserted += commitSegment(store, fills, blockTimes, cursorSlot, onFill, settled);
+      fillsInserted += commitSegment(store, fills, blockTimes, cursorSlot, captureFromSlot, onFill, settled, attribution, pilotEvents);
       txsProcessed += committed.length;
       newestSignature = last.signature;
       committedSlot = cursorSlot;
@@ -414,7 +436,7 @@ export interface SyncerConfig {
   /** Fallback batch poll; core log notifications refresh batch state immediately. */
   batchPollIntervalMs?: number;
   onFill?: (fill: Record<string, unknown>) => void;
-  onBatchEvent?: (event: unknown) => void;
+  onBatchEvent?: (event: BatchEvent & Pick<BatchReading, 'slot' | 'collectionWindowSlots'>) => void;
   /** Signatures replayed per atomic commit (default one listing page). */
   segmentSize?: number;
   /** Clock for retry backoff (default Date.now). */
@@ -426,6 +448,8 @@ const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
 
 export interface SyncerRuntimeHealth {
+  /** Replay head verified in this process, including after restoring a backup. */
+  verifiedReplayHeadSlot?: number | null;
   rpcSlot: number | null;
   rpcReachable: boolean | null;
   processedThroughSlot: number | null;
@@ -444,6 +468,7 @@ export interface Syncer {
   triggerSync: () => Promise<void>;
   getRuntimeHealth: () => SyncerRuntimeHealth;
   getHealthTracker: () => HealthTracker;
+  getBatchReading: () => BatchReading | null;
 }
 
 export function createSyncer(config: SyncerConfig): Syncer {
@@ -474,6 +499,7 @@ export function createSyncer(config: SyncerConfig): Syncer {
   let pendingScan = false;
 
   let rpcSlot: number | null = null;
+  let verifiedReplayHeadSlot: number | null = null;
   let rpcReachable: boolean | null = null;
   let lastHeartbeat: number | null = null;
   let lastBatch: { batchId: number; phase: number; ts: number } | null = null;
@@ -537,6 +563,8 @@ export function createSyncer(config: SyncerConfig): Syncer {
     }
   }
 
+  let batchReading: BatchReading | null = null;
+
   async function readBatchState(): Promise<void> {
     try {
       const batchPdaOf = (id: bigint) => sdk.deriveBatchPda(id, corePk, {marketSeed: config.marketSeed})[0];
@@ -544,46 +572,66 @@ export function createSyncer(config: SyncerConfig): Syncer {
       // Most refreshes see the same batch move phase, so read the registry and
       // the last known batch together; a new batch costs one more read.
       const known = lastBatchId;
-      const accounts = await connection.getMultipleAccountsInfo(
+      const { context, value: accounts } = await connection.getMultipleAccountsInfoAndContext(
         known === null ? [registryPda] : [registryPda, batchPdaOf(known)]);
       const regData = accounts[0];
-      if (!regData) return;
+      if (!regData?.owner.equals(corePk)) return;
 
       const registry = sdk.state.decodeRegistry(new Uint8Array(regData.data));
       const batchId = registry.batchIdCounter - 1n;
-      if (batchId < 0n) return;
+      if (batchId < 0n || (known != null && batchId < known)) return;
 
-      const batchData = batchId === known
-        ? accounts[1]
-        : (await connection.getMultipleAccountsInfo([batchPdaOf(batchId)]))[0];
-      if (!batchData) return;
+      const address = batchPdaOf(batchId);
+      const current = batchId === known
+        ? { context, value: [accounts[1]] }
+        : await connection.getMultipleAccountsInfoAndContext([address], { minContextSlot: context.slot });
+      const batchData = current.value[0];
+      if (!batchData?.owner.equals(corePk)) return;
 
       const batch = sdk.state.decodeBatch(new Uint8Array(batchData.data));
+      if (batch.batchId !== batchId || current.context.slot < (batchReading?.slot ?? 0)) return;
 
-      lastBatch = {
-        batchId: Number(batch.batchId),
-        phase: batch.status,
-        ts: Date.now(),
+      const collectionWindowSlots = registry.tMaxSlots.toString();
+      const ts = Date.now();
+      const publish = (state: sdk.state.BatchState, slot: number) => {
+        const event = decodeBatchEvent(state);
+        if (state.batchId !== lastBatchId || state.status !== lastPhase) {
+          store.insertBatchEvent.run([
+            Number(event.batchId),
+            event.ts,
+            event.phase,
+            event.numCommitments,
+            Number(event.closeSlot),
+            Number(event.vwap) / 1e6,
+          ]);
+        }
+        onBatchEvent?.({ ...event, ts, slot, collectionWindowSlots });
+        lastBatchId = state.batchId;
+        lastPhase = state.status;
       };
 
-      if (batchId !== lastBatchId || batch.status !== lastPhase) {
-        const event = decodeBatchEvent(batch);
-        store.insertBatchEvent.run([
-          Number(event.batchId),
-          event.ts,
-          event.phase,
-          event.numCommitments,
-          Number(event.closeSlot),
-          Number(event.vwap) / 1e6,
-        ]);
-
-        if (onBatchEvent) {
-          onBatchEvent(event);
+      // Settlement opens the next batch atomically. The old batch in this
+      // same read can carry the clearing result even if Cleared was skipped.
+      const previous = accounts[1];
+      if (known != null && known + 1n === batchId && previous?.owner.equals(corePk)) {
+        const settled = sdk.state.decodeBatch(new Uint8Array(previous.data));
+        if (settled.batchId === known && settled.status === sdk.state.BatchStatus.Settled) {
+          publish(settled, context.slot);
         }
-
-        lastBatchId = batchId;
-        lastPhase = batch.status;
       }
+
+      batchReading = {
+        batch,
+        address: address.toBase58(),
+        registryAddress: registryPda.toBase58(),
+        slot: current.context.slot,
+        ts,
+        collectionWindowSlots,
+      };
+      if (batchId !== lastBatchId || batch.status !== lastPhase) {
+        lastBatch = { batchId: Number(batchId), phase: batch.status, ts };
+      }
+      publish(batch, current.context.slot);
     } catch {
       // Best-effort batch state update
     }
@@ -618,6 +666,10 @@ export function createSyncer(config: SyncerConfig): Syncer {
 
         const committed = store.getSyncState().processedThroughSlot;
         const cursor = committed ?? startSlot - 1;
+        if (currentConfirmedSlot < cursor) {
+          recordFailure('RPC head is behind the persisted history cursor');
+          break;
+        }
         // A persisted cursor is history committed by an earlier run: seed the
         // tracker with it so a restart reports lag instead of warming.
         if (committed !== null && healthTracker.getLastReconciledSlot() === null) {
@@ -658,6 +710,7 @@ export function createSyncer(config: SyncerConfig): Syncer {
           recordFailure(reason);
           break;
         }
+        verifiedReplayHeadSlot = result.committedSlot;
         failures = 0;
         retryAt = 0;
         // A resumed backlog commits only up to the confirmed slot it read before the
@@ -733,6 +786,7 @@ export function createSyncer(config: SyncerConfig): Syncer {
       const syncState = store.getSyncState();
       return {
         rpcSlot,
+        verifiedReplayHeadSlot,
         rpcReachable,
         processedThroughSlot: syncState.processedThroughSlot,
         lastSuccessfulSyncAt: syncState.lastSuccessfulSyncAt,
@@ -744,6 +798,8 @@ export function createSyncer(config: SyncerConfig): Syncer {
         inFlight,
       };
     },
+
+    getBatchReading: () => batchReading,
 
     getHealthTracker(): HealthTracker {
       return healthTracker;

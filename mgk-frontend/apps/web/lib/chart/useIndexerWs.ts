@@ -49,7 +49,11 @@ function wsUrl(): string {
  * given instrument, and returns trade markers for Lightweight Charts
  * plus the latest fill price for the live price line.
  */
-export function useIndexerWs(instrumentId: number) {
+export function useIndexerWs(
+  instrumentId: number,
+  onBatch?: (data: unknown) => void,
+  onConnect?: () => void,
+) {
   const [markers, setMarkers] = useState<SeriesMarker<Time>[]>([]);
   const [simpleMarkers, setSimpleMarkers] = useState<SimpleMarker[]>([]);
   const [lastPrice, setLastPrice] = useState<number | null>(null);
@@ -91,12 +95,13 @@ export function useIndexerWs(instrumentId: number) {
         setIsConnected(true);
         retryIdx.current = 0;
         ws.send(JSON.stringify({ type: 'subscribe', instrumentId }));
+        onConnect?.();
       };
 
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data as string) as IndexerMessage;
-          if (msg.type === 'ping') return;
+          if (msg.type === 'batch') onBatch?.(msg.data);
 
           if (msg.type === 'fill' && msg.data) {
             const fill = msg.data as unknown as FillData;
@@ -158,7 +163,7 @@ export function useIndexerWs(instrumentId: number) {
         wsRef.current = null;
       }
     };
-  }, [instrumentId]);
+  }, [instrumentId, onBatch, onConnect]);
 
   return { markers, simpleMarkers, lastPrice, isConnected };
 }

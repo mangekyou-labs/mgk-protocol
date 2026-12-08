@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import type { Store } from '../store.js';
 import { Connection, PublicKey } from '@solana/web3.js';
 import * as sdk from '@mgk/sdk';
+import { buildPilotLinkage, toPlacement } from '../arena/pilotLinkage.js';
+import { batchAuctionFields, type BatchReading } from '../decoder.js';
 
 export async function marketsRoutes(app: FastifyInstance, store: Store): Promise<void> {
   app.get('/api/markets', async () => {
@@ -168,6 +170,7 @@ export interface BatchRouteConfig {
   coreProgramId?: string;
   registryAddress?: string;
   getCurrentBatchAddress?: () => string | undefined;
+  getBatchReading?: () => BatchReading | null;
 }
 
 async function findLiveBatchAccount(
@@ -214,6 +217,7 @@ function batchStateToJson(batch: sdk.state.BatchState, batchAddress: string): Re
     shuffleSeed: batch.shuffleSeed.toString(),
     clearing_price: batch.clearingPrice.toString(),
     clearingPrice: batch.clearingPrice.toString(),
+    ...batchAuctionFields(batch),
     total_commitments: batch.totalCommitments,
     totalCommitments: batch.totalCommitments,
     total_revealed: batch.totalRevealed,
@@ -237,6 +241,21 @@ export async function batchRoutes(
   const LIVE_BATCH_CACHE_MS = 1_000;
 
   app.get('/api/batch/current', async () => {
+    if (cfg.getBatchReading) {
+      const reading = cfg.getBatchReading();
+      if (reading) {
+        const { batch, address, registryAddress, slot, ts, collectionWindowSlots } = reading;
+        return {
+          ...batchStateToJson(batch, address),
+          registry_address: registryAddress,
+          batch_id_counter: (batch.batchId + 1n).toString(),
+          slot,
+          ts,
+          collectionWindowSlots,
+        };
+      }
+    }
+
     const { connection, coreProgramId, registryAddress, getCurrentBatchAddress } = cfg;
 
     if (connection && coreProgramId) {
@@ -366,14 +385,14 @@ export async function userFillsRoutes(
         req.query.instrumentId !== undefined ? Number(req.query.instrumentId) : null;
 
       const sql = instrumentId !== null
-        ? `SELECT slot, batch_id, instrument_id, taker_side, price, qty,
+        ? `SELECT slot, batch_id, fill_index, order_id, instrument_id, taker_side, price, qty,
                   taker_pubkey, maker_pubkey, tx_signature, is_maker
              FROM fills
              WHERE (taker_pubkey = ? OR maker_pubkey = ?)
                AND instrument_id = ?
              ORDER BY slot DESC
              LIMIT ?`
-        : `SELECT slot, batch_id, instrument_id, taker_side, price, qty,
+        : `SELECT slot, batch_id, fill_index, order_id, instrument_id, taker_side, price, qty,
                   taker_pubkey, maker_pubkey, tx_signature, is_maker
              FROM fills
              WHERE (taker_pubkey = ? OR maker_pubkey = ?)
@@ -386,6 +405,8 @@ export async function userFillsRoutes(
 
       const rows = store.db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
 
+      // Placement linkage is exposed only for the exact (order ID, participant) join.
+      const linkage = new Map(buildPilotLinkage(store).fills.map(f => [`${f.signature}:${f.batchId}:${f.fillIndex}`, f.placement]));
       const takerKey = Buffer.from(userPubkey);
       const makerKey = Buffer.from(userPubkey);
       const fills = rows.map((r) => {
@@ -400,6 +421,7 @@ export async function userFillsRoutes(
         return {
           slot: r.slot as number,
           batch_id: r.batch_id as number,
+          fill_index: r.fill_index as number,
           instrument_id: r.instrument_id as number,
           taker_side: r.taker_side as number,
           price: r.price as number,
@@ -407,6 +429,8 @@ export async function userFillsRoutes(
           role,
           tx_signature: txSig.toString('base64'),
           ts_estimate: (r.slot as number) * slotMs,
+          order_id: r.order_id as string | null,
+          placement: toPlacement(linkage.get(`${txSig.toString('utf8')}:${r.batch_id}:${r.fill_index}`)),
         };
       });
 

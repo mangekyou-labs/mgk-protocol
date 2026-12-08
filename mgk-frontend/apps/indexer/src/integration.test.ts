@@ -2,6 +2,7 @@ import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 import Fastify from 'fastify';
 import { Keypair, PublicKey, type AccountInfo, type Connection } from '@solana/web3.js';
 import * as sdk from '@mgk/sdk';
+import { layouts } from '../../../packages/layout/index.js';
 import { createStore } from './store.js';
 import { aggregateCandles } from './aggregator.js';
 import {
@@ -187,6 +188,8 @@ describe('indexer integration', () => {
     expect(body.batch_id).toBe(2);
     expect(body.phase).toBe(0);
     expect(body.num_commitments).toBe(22);
+    expect(body).not.toHaveProperty('bidClearingPrice');
+    expect(body).not.toHaveProperty('askClearingPrice');
   });
 
   it('GET /api/batch/current ignores a stale persisted keypair and scans only for the canonical active batch', async () => {
@@ -207,7 +210,15 @@ describe('indexer integration', () => {
         return [
           {
             pubkey: activeBatchAddress,
-            account: makeAccountInfo(makeBatchBuffer(4n)),
+            account: (() => {
+              const account = makeAccountInfo(makeBatchBuffer(4n));
+              account.data[layouts.Batch.fields.status![0]] = sdk.state.BatchStatus.Cleared;
+              account.data.writeBigInt64LE(149_000_000n, layouts.Batch.fields.bidClearingPrice![0]);
+              account.data.writeBigInt64LE(151_000_000n, layouts.Batch.fields.askClearingPrice![0]);
+              account.data.writeBigUInt64LE(20n, layouts.Batch.fields.matchedBidQty![0]);
+              account.data.writeBigUInt64LE(45n, layouts.Batch.fields.matchedAskQty![0]);
+              return account;
+            })(),
           },
         ];
       },
@@ -230,6 +241,10 @@ describe('indexer integration', () => {
       expect(body.batchId).toBe('4');
       expect(body.batchAddress).toBe(activeBatchAddress.toBase58());
       expect(body.batch_id_counter).toBe('5');
+      expect(body).toMatchObject({
+        bidClearingPrice: '149000000', matchedBidQty: '20',
+        askClearingPrice: '151000000', matchedAskQty: '45',
+      });
     } finally {
       await liveApp.close();
       liveStore.close();

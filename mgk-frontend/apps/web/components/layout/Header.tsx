@@ -8,6 +8,7 @@ import { WalletButton } from '@/components/wallet/WalletButton';
 
 const NAV_LINKS: ReadonlyArray<{ href: string; label: string }> = [
   { href: '/trade', label: 'Trade' },
+  { href: '/arena', label: 'Arena' },
 ];
 
 export function Header() {

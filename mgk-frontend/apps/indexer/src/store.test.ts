@@ -127,7 +127,7 @@ it('preserves identical orders by ordinal and makes replay idempotent', () => {
   expect(store.db.prepare('SELECT count(*) AS n FROM fills').get()).toEqual({n: 2});
   store.close();
 });
-it('invalidates legacy collapsed history and its durable cursor for complete replay', () => {
+it('preserves legacy collapsed history and its durable cursor', () => {
   const directory = mkdtempSync(join(tmpdir(), 'mgk-store-'));
   const path = join(directory, 'history.db');
   try {
@@ -141,8 +141,29 @@ it('invalidates legacy collapsed history and its durable cursor for complete rep
       INSERT INTO sync_state VALUES (1,99,1000,NULL);`);
     legacy.close();
     const store = createStore(path);
-    expect(store.getSyncState().processedThroughSlot).toBeNull();
-    expect(store.db.prepare('SELECT count(*) AS n FROM fills').get()).toEqual({n: 0});
+    expect(store.getSyncState().processedThroughSlot).toBe(99);
+    expect(store.db.prepare('SELECT count(*) AS n FROM fills').get()).toEqual({n: 1});
+    store.close();
+  } finally {rmSync(directory, {recursive:true, force:true});}
+});
+
+it('adds settlement positions to existing fills without changing their ids or the cursor', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'mgk-store-'));
+  const path = join(directory, 'history.db');
+  try {
+    const first = createStore(path);
+    first.db.prepare(`INSERT INTO fills (slot, batch_id, instrument_id, taker_side, price, qty, taker_pubkey,
+      maker_pubkey, tx_signature, is_maker, fill_index, order_id, block_time)
+      VALUES (99,1,0,1,100,2,X'00',X'00',X'00',1,0,'7',1000)`).run();
+    first.updateSyncSuccess(99, 1000);
+    first.close();
+    const legacy = new Database(path);
+    legacy.exec('ALTER TABLE fills DROP COLUMN tx_position; ALTER TABLE fills DROP COLUMN ix_position');
+    legacy.close();
+    const store = createStore(path);
+    expect(store.getSyncState().processedThroughSlot).toBe(99);
+    expect(store.db.prepare('SELECT id, tx_position, ix_position FROM fills').all())
+      .toEqual([{id: 1, tx_position: null, ix_position: null}]);
     store.close();
   } finally {rmSync(directory, {recursive:true, force:true});}
 });

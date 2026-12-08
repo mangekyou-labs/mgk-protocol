@@ -8,6 +8,7 @@ import { awaitOpenWindow } from '@/lib/batchWindow';
 import { withdrawalEligibility } from '@/lib/withdrawalEligibility';
 import { config } from '@/lib/config';
 import { usePortfolioStore } from '@/lib/stores/usePortfolioStore';
+import { clearReferral, readReferral, referralMemo } from '@/lib/referral';
 import { useSafeTransaction } from './useSafeTransaction';
 
 // Keep collateral actions locked through confirmation and refresh, even if readiness remounts.
@@ -42,6 +43,9 @@ export function useAccountActions() {
       if (!portfolio) {
         if (kind === 'withdraw') throw new Error('No portfolio to withdraw from.');
         tx.add(instruction([key(publicKey, true, true), key(portfolioPda, true), key(SystemProgram.programId)], sdk.programs.encodeInitPortfolioForUser(publicKey.toBuffer())));
+        // Only creation carries the memo, so a retry after the portfolio exists cannot attribute twice.
+        const memo = referralMemo(readReferral(), publicKey);
+        if (memo) tx.add(memo);
       } else if (kind === 'init') throw new Error('Portfolio already exists. Deposit SOL to add collateral.');
       if (kind === 'deposit') {
         const vault = config.vaultAddress ?? sdk.deriveVaultPda(config.coreProgramId, config.marketContext)[0];
@@ -84,6 +88,7 @@ export function useAccountActions() {
         return tx;
       });
       await sdk.confirmSignature(connection, sig);
+      clearReferral();
       await usePortfolioStore.getState().refresh();
       return { sig };
     } finally { pendingAccountActions.delete(walletKey); }
