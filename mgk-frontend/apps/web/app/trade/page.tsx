@@ -24,7 +24,6 @@ import { BOOK_LEVELS_PER_SIDE, OrderBook } from '@/components/trade/OrderBook';
 import { ReadinessChecklist } from '@/components/trade/ReadinessChecklist';
 import { OrderForm, type OrderFormParams, type SidePreset, type SubmitStage } from '@/components/trade/OrderForm';
 import { useBatchStatus } from '@/lib/hooks/useBatchStatus';
-import { useAuctionFillToasts } from '@/lib/hooks/useAuctionFillToasts';
 import { useLiveAuction } from '@/lib/hooks/useLiveAuction';
 import { useMarketBar } from '@/lib/hooks/useMarketBar';
 import { decodeProgramError, usePostOrder } from '@/lib/hooks/useOrderSubmission';
@@ -71,7 +70,6 @@ export default function TradePage() {
   const { data: portfolio, loading: portfolioLoading, error: portfolioError } =
     usePortfolioPolling(TRADE_POLL_INTERVAL_MS);
   const myFills = useMyFills(INSTRUMENT_ID, FILLS_INTERVAL_MS);
-  useAuctionFillToasts(connected ? publicKey?.toBase58() ?? null : null, myFills);
   const { post } = usePostOrder();
   const nowMs = useNowMs();
   const layout = useLayoutMode();

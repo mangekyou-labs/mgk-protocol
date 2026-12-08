@@ -385,14 +385,14 @@ export async function userFillsRoutes(
 
       const sql = instrumentId !== null
         ? `SELECT slot, batch_id, instrument_id, taker_side, price, qty,
-                  taker_pubkey, maker_pubkey, tx_signature, is_maker, fill_index
+                  taker_pubkey, maker_pubkey, tx_signature, is_maker
              FROM fills
              WHERE (taker_pubkey = ? OR maker_pubkey = ?)
                AND instrument_id = ?
              ORDER BY slot DESC
              LIMIT ?`
         : `SELECT slot, batch_id, instrument_id, taker_side, price, qty,
-                  taker_pubkey, maker_pubkey, tx_signature, is_maker, fill_index
+                  taker_pubkey, maker_pubkey, tx_signature, is_maker
              FROM fills
              WHERE (taker_pubkey = ? OR maker_pubkey = ?)
              ORDER BY slot DESC
@@ -417,7 +417,6 @@ export async function userFillsRoutes(
         const txSig = r.tx_signature as Buffer;
         return {
           slot: r.slot as number,
-          fill_index: r.fill_index as number,
           batch_id: r.batch_id as number,
           instrument_id: r.instrument_id as number,
           taker_side: r.taker_side as number,

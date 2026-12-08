@@ -68,10 +68,6 @@ export function decodeFills(
   throw new Error("Legacy CLOB results are unsupported");
 }
 
-/**
- * Decode batch events from a BatchState. Emits one event per observed
- * phase transition.
- */
 export function batchAuctionFields(batch: sdk.state.BatchState) {
   return {
     bidClearingPrice: batch.bidClearingPrice.toString(),
@@ -101,6 +97,7 @@ export interface BatchEvent extends ReturnType<typeof batchAuctionFields> {
   vwap: bigint;
 }
 
+/** Build a batch event from a confirmed Batch account. */
 export function decodeBatchEvent(batch: sdk.state.BatchState): BatchEvent {
   return {
     batchId: batch.batchId,

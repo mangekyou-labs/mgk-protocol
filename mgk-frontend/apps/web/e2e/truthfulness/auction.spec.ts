@@ -12,16 +12,6 @@ test('trade renders the live auction and keeps its information on a reduced-moti
     json: { ...collection, ts: Date.now() },
   }));
 
-  let settled = false;
-  await page.route('**/api/users/**/fills?*', route => route.fulfill({
-    json: { fills: settled ? [
-      { slot: 224, batch_id: 7, instrument_id: 0, taker_side: 1, price: 149_000_000, qty: 20,
-        role: 'maker', tx_signature: 'controlled-settlement', fill_index: 0, ts_estimate: 42 },
-      { slot: 224, batch_id: 7, instrument_id: 0, taker_side: 0, price: 151_000_000, qty: 45,
-        role: 'taker', tx_signature: 'controlled-settlement', fill_index: 1, ts_estimate: 42 },
-    ] : [] },
-  }));
-
   await page.goto('/trade');
   const auction = page.getByRole('region', { name: 'Batch auction' });
   const timer = auction.getByRole('timer');
@@ -41,6 +31,7 @@ test('trade renders the live auction and keeps its information on a reduced-moti
   await page.getByLabel('Size (SOL)', { exact: true }).fill('0.1');
   await page.getByTestId('order-form-submit').click();
   await expect(auction.getByText('You', { exact: true })).toBeVisible();
+  expect(market.order).toBe('buy');
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -91,10 +82,4 @@ test('trade renders the live auction and keeps its information on a reduced-moti
   publish({ batchId: '9', phase: 3, slot: 348, clearingPrice: '150000000' });
   await expect(auction.getByText('Batch #9 clearing prices')).toBeVisible();
   await expect(auction.locator('dd')).toHaveText(['—', '—']);
-
-  market.settle();
-  settled = true;
-  await expect(page.getByText('Fill settled · Batch #7', { exact: true })).toHaveCount(2);
-  await expect(page.getByText('Bid auction · $149.00')).toBeVisible();
-  await expect(page.getByText('Ask auction · $151.00')).toBeVisible();
 });
