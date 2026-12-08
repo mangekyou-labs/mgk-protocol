@@ -1,4 +1,5 @@
-import { formatSize, formatUsd, formatUtc, shortWallet, type Receipt } from '@/lib/receipt';
+import { formatUtc, shortWallet } from '@/lib/arena';
+import { formatSize, formatUsd, type Receipt } from '@/lib/receipt';
 
 export const CARD_SIZE = { width: 1200, height: 630 } as const;
 

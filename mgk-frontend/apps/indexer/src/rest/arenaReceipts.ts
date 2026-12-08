@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { PublicKey } from '@solana/web3.js';
 import bs58 from 'bs58';
+import { FILL_UNIT } from '../arena/constants.js';
 import type { Store } from '../store.js';
 
 /** Prices are micro-USD; quantities stay in lots (1,000 lots = 1 SOL on the demo market). */
-const SCALE = 1e6;
 
 interface Row {
   batch_id: number;
@@ -75,7 +75,7 @@ export async function arenaReceiptRoutes(app: FastifyInstance, store: Store) {
     return {
       kind: 'fill', wallet: parsed.wallet, market: parsed.market, batchId: fill.batch_id, signature, fillIndex: fill.fill_index,
       side: buys(fill) ? 'buy' : 'sell', role: fill.is_maker ? 'maker' : 'taker',
-      price: fill.price / SCALE, qty: fill.qty, blockTime: fill.block_time,
+      price: fill.price / FILL_UNIT, qty: fill.qty, blockTime: fill.block_time,
     };
   });
 
@@ -122,7 +122,7 @@ export async function arenaReceiptRoutes(app: FastifyInstance, store: Store) {
       kind: 'position', wallet: parsed.wallet, market: parsed.market, batchId: parsed.batch,
       side: qty === 0n ? 'flat' : qty > 0n ? 'long' : 'short',
       size: Number(abs(qty)),
-      entryPrice: qty === 0n ? null : Number(cost / abs(qty)) / SCALE,
+      entryPrice: qty === 0n ? null : Number(cost / abs(qty)) / FILL_UNIT,
       blockTime: settled.blockTime,
     };
   });

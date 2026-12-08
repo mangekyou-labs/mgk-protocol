@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { PublicKey } from '@solana/web3.js';
 import {deriveRegistryPda, deriveVaultPda, deriveInstrumentPda} from '@mgk/sdk';
 import { loadManifest } from '../../../packages/layout/manifest.js';
-import { WEEK, type ArenaSeason } from './arena/weekly.js';
+import { DAY, WEEK } from './arena/constants.js';
+import type { ArenaSeason } from './arena/weekly.js';
 const deploymentFile = (name: string) => fileURLToPath(new URL(`../../../../deployments/${name}`, import.meta.url));
 export function loadDeployment(path = process.env.DEPLOYMENT_MANIFEST ?? deploymentFile('devnet.json')) {
   const raw: unknown = JSON.parse(readFileSync(resolve(path), 'utf8'));
@@ -44,7 +45,7 @@ export function loadArenaSeason(protocolMaker: string, env: NodeJS.ProcessEnv = 
   const startDate = new Date(startMs);
   if (!ARENA_SEASON_START || !Number.isFinite(startMs) ||
       ![startDate.toISOString(), startDate.toISOString().replace('.000Z', 'Z')].includes(ARENA_SEASON_START) ||
-      startDate.getUTCDay() !== 1 || startMs % (86_400 * 1000) !== 0) {
+      startDate.getUTCDay() !== 1 || startMs % (DAY * 1000) !== 0) {
     throw new Error('ARENA_SEASON_START must be Monday 00:00 UTC in ISO 8601 format');
   }
   const start = startMs / 1000;

@@ -68,6 +68,8 @@ export interface ReplayBacklog {
   listingDone: boolean;
   /** Uncommitted signatures, oldest first; filled when listing is done. */
   pending: ConfirmedSignatureInfo[];
+  /** In-slot position of each pending signature, from the oldest-first listing (the canonical settlement order). */
+  txPositions: Map<string, number>;
   /**
    * Transactions fetched for the uncommitted segment, by signature. A retry after a
    * failure (usually a 429) fetches only what is missing instead of the whole segment.
@@ -78,7 +80,7 @@ export interface ReplayBacklog {
 type FetchedTransaction = NonNullable<Awaited<ReturnType<Connection['getTransaction']>>>;
 
 export function newBacklog(cursorSlot: number, until: string | null, confirmedSlot: number): ReplayBacklog {
-  return {until, cursorSlot, confirmedSlot, listed: [], newestSeen: null, listingDone: false, pending: [], fetched: new Map()};
+  return {until, cursorSlot, confirmedSlot, listed: [], newestSeen: null, listingDone: false, pending: [], txPositions: new Map(), fetched: new Map()};
 }
 
 export interface SyncHistoryResult {
@@ -134,6 +136,12 @@ async function listNewSignatures(connection: Connection, corePk: PublicKey, back
   if (!backlog.listingDone) {
     backlog.listingDone = true;
     backlog.pending = backlog.listed.slice().reverse();
+    const perSlot = new Map<number, number>();
+    for (const {signature, slot} of backlog.pending) {
+      const position = perSlot.get(slot) ?? 0;
+      backlog.txPositions.set(signature, position);
+      perSlot.set(slot, position + 1);
+    }
   }
 }
 
@@ -193,7 +201,7 @@ interface SettlementCapture {
  */
 async function decodeTransaction(
   params: SyncHistoryParams, txResp: VersionedTransactionResponse, slot: number, signature: string, settled: SettlementCapture[],
-  attribution: ArenaAttribution, pilotEvents: PilotBookEvent[],
+  attribution: ArenaAttribution, pilotEvents: PilotBookEvent[], txPosition: number,
 ): Promise<DecodedFillItem[]> {
   const { connection, corePk, matcherPk } = params;
   if (!txResp.meta) throw new Error('Transaction metadata unavailable');
@@ -203,7 +211,7 @@ async function decodeTransaction(
   const invocations = coreInvocations(msg, txResp.meta, corePk, params.marketSeed);
   decodeArenaAttribution(invocations, msg, corePk, params.marketSeed, slot, txResp.blockTime ?? null, signature, attribution);
   capturePilotOrders(pilotBook(corePk, matcherPk, params.marketSeed), txResp, signature, invocations, pilotEvents);
-  for (const ix of invocations) {
+  for (const [ixPosition, ix] of invocations.entries()) {
     if (!ix.success || ix.data[0] !== instructions.core.SettleBatch.disc) continue;
     const staticKeys = Array.from({length: ix.keys.length}, (_, i) => ix.keys.get(i)!);
 
@@ -256,7 +264,8 @@ async function decodeTransaction(
     const view = new DataView(adjusted.buffer);
     for (let i = 0; i < quantities.length; i++) view.setBigUint64(resultsLayout.headerSize + i * resultsLayout.fillSize + 40, quantities[i]!, true);
     if (txResp.blockTime == null || !Number.isSafeInteger(txResp.blockTime)) throw new Error('Settlement block time unavailable');
-    decoded.push(...decodeDfbaFills(adjusted, slot, batch.batchId, 0, signature, txResp.blockTime));
+    decoded.push(...decodeDfbaFills(adjusted, slot, batch.batchId, 0, signature, txResp.blockTime)
+      .map(fill => ({...fill, txPosition, ixPosition})));
     settled.push({batchId: batch.batchId, signature});
   }
   return decoded;
@@ -368,7 +377,8 @@ export async function syncHistory(params: SyncHistoryParams): Promise<SyncHistor
         if (!tx) throw new Error(`Transaction ${entry.signature} unavailable; cursor held for retry`);
         if (tx.slot !== entry.slot) throw new Error(`Transaction ${entry.signature} slot mismatch`);
         if (tx.blockTime != null && Number.isSafeInteger(tx.blockTime)) blockTimes.set(entry.slot, tx.blockTime * 1000);
-        fills.push(...await decodeTransaction(params, tx, entry.slot, entry.signature, settled, attribution, pilotEvents));
+        fills.push(...await decodeTransaction(params, tx, entry.slot, entry.signature, settled, attribution, pilotEvents,
+          backlog.txPositions.get(entry.signature)!));
       }
 
       // A slot may straddle segments; only commit through the last complete slot.

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { Store } from '../store.js';
+import { DAY, WEEK } from '../arena/constants.js';
 import { buildPilotLinkage, type PilotLinkage, type PilotPlacement } from '../arena/pilotLinkage.js';
 
 export interface PilotSeason {
@@ -9,8 +10,7 @@ export interface PilotSeason {
   protocolMaker: string;
 }
 
-const DAY = 86_400;
-const WINDOW = 7 * DAY;
+const WINDOW = WEEK;
 const utcDay = (time: number) => Math.floor(time / DAY);
 
 function summarize(outcomes: { start: number; complete: boolean; success: boolean }[]) {
@@ -38,7 +38,7 @@ function summarize(outcomes: { start: number; complete: boolean; success: boolea
 
 export function computePilotReport(linkage: PilotLinkage, season: PilotSeason, now: number) {
   const reasons = [...linkage.reasons];
-  const end = season.start + season.weeks * 7 * DAY;
+  const end = season.start + season.weeks * WEEK;
   const inSeason = (t: number | null) => t !== null && t >= season.start && t < end;
   const orders = linkage.placements.filter(p => p.wallet !== season.protocolMaker && inSeason(p.acceptedAt));
   const byOrder = new Map<string, number[]>();

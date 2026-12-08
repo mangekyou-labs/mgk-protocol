@@ -2,12 +2,11 @@ import bs58 from 'bs58';
 import type { Store } from '../store.js';
 import type { SyncerRuntimeHealth } from '../syncer.js';
 import { scoreSeason } from './season.js';
-import { scoreWeekly, WEEK, type ArenaSeason } from './weekly.js';
+import { FILL_UNIT, WEEK } from './constants.js';
+import { scoreWeekly, type ArenaSeason } from './weekly.js';
 
 const FRESH_FOR_MS = 120_000;
 const RECENT_FILLS = 20;
-/** Fill prices and quantities are fixed-point with six decimals. */
-const FILL_UNIT = 1e6;
 
 export function readArenaSeason(season: ArenaSeason, nowMs: number) {
   const week = Math.floor((nowMs / 1000 - season.start) / WEEK) + 1;
@@ -29,7 +28,7 @@ export function readArenaFreshness(runtime: SyncerRuntimeHealth, nowMs: number) 
   return { status: fresh ? 'fresh' as const : 'stale' as const, lastSuccessfulSyncAt };
 }
 
-type Weeks = ReturnType<typeof scoreWeekly>;
+type Weeks = ReturnType<typeof scoreWeekly>[number][];
 
 /** Capture completeness for fills and attribution from the official start through `periodEnd`. */
 function readCoverage(
@@ -61,7 +60,10 @@ function readCoverage(
   const liquidationsCaptured = !requireLiquidationCapture || (attribution !== null && capture.capturedFromSlot !== null &&
     processedThroughSlot !== null && attribution.capturedFromSlot <= capture.capturedFromSlot &&
     attribution.capturedThroughSlot >= processedThroughSlot);
+  // Season standings also read the pre-season opening price. Without a canonical position, same-slot settlements cannot be ordered.
+  const unordered = store.fillHistory.getUnorderedSlots(requireLiquidationCapture ? 0 : periodStart, periodEnd).length > 0;
   const reason = affected.length > 0 ? 'settlement-gap'
+    : unordered ? 'ordering-unverified'
     : unmatched.length > 0 ? 'wallet-attribution'
     : !bounds.first || bounds.first.blockTime >= season.start ? 'replay-incomplete'
     : !bounds.last || bounds.last.blockTime < (phase === 'closed' ? periodEnd : now) ? 'replay-incomplete'
@@ -117,7 +119,7 @@ export function readSeasonStandings(store: Store, season: ArenaSeason, runtime: 
   const scored = scoreSeason({
     config: season, fills, portfolioCreations, liquidations, gaps, throughTime: now,
     capturedFromSlot: Math.max(capturedFromSlot ?? Infinity, attribution?.capturedFromSlot ?? Infinity),
-    weeklyRows: weeks.flatMap(item => item.rows),
+    weeklyRows: weeks.flatMap(item => item.rows), streaks: weeks.currentStreaks,
   });
   // Rankings are withheld until fills, liquidations and opening inventory are verified from the official start.
   const verified = coverage.status === 'verified';
@@ -162,11 +164,11 @@ export function readTraderReferrals(
       rank: row?.rank ?? null, notional: row?.notional ?? 0, breakdown,
     };
   });
-  // Streak and multiplier come from the latest week with fills, as of that week.
-  const latest = [...history].reverse().find(item => item.row)?.row;
+  const currentStreak = weeks.currentStreaks.get(wallet);
   const recentFills = portfolio === null ? [] : fills
     .filter(fill => bs58.encode(fill.taker_pubkey) === portfolio)
-    .sort((a, b) => b.block_time - a.block_time || b.slot - a.slot || b.fill_index - a.fill_index)
+    .sort((a, b) => b.block_time - a.block_time || b.slot - a.slot || (b.tx_position ?? 0) - (a.tx_position ?? 0) ||
+      (b.ix_position ?? 0) - (a.ix_position ?? 0) || b.fill_index - a.fill_index)
     .slice(0, RECENT_FILLS)
     .map(fill => ({
       orderId: fill.order_id, batchId: String(fill.batch_id),
@@ -186,8 +188,8 @@ export function readTraderReferrals(
       referees: referred.map(({ wallet: referee }) => ({ wallet: referee, points: byReferee.get(referee) ?? 0 })),
       referredBy: referrals.find(item => item.wallet === wallet)?.referrer ?? null,
     },
-    streak: latest?.streak ?? 0,
-    streakMultiplier: latest?.streakMultiplier ?? 1,
+    streak: currentStreak?.streak ?? 0,
+    streakMultiplier: currentStreak?.streakMultiplier ?? 1,
     breakdown: total,
     points: weeksOut.reduce((sum, item) => sum + item.points, 0),
     weeks: weeksOut,
