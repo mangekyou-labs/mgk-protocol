@@ -26,7 +26,28 @@ export interface UserFill {
   tx_signature: string;
   /** Approximate ms-since-epoch derived from slot (slot * 400ms). */
   ts_estimate: number;
+  /** Book-scoped order ID assigned by the matcher; null when settlement data lacks it. */
+  order_id?: string | null;
+  /**
+   * Confirmed placement this fill's (order ID, participant) resolves to. A local
+   * limit may be used only when it was recorded for this signature and invocation.
+   */
+  placement?: FillPlacement;
 }
+
+export type FillPlacement =
+  | { status: 'unverified' }
+  | {
+      status: 'verified';
+      signature: string;
+      /** Position of the core PostOrder invocation within the transaction. */
+      invocation_index: number;
+      market: string;
+      book: string;
+      portfolio: string;
+      order_id: string;
+      accepted_at: number | null;
+    };
 
 export interface MyFillsData {
   fills: UserFill[];
