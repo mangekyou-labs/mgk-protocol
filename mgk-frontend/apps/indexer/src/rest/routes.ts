@@ -3,6 +3,7 @@ import type { Store } from '../store.js';
 import { Connection, PublicKey } from '@solana/web3.js';
 import * as sdk from '@mgk/sdk';
 import { buildPilotLinkage, toPlacement } from '../arena/pilotLinkage.js';
+import { batchAuctionFields, type BatchReading } from '../decoder.js';
 
 export async function marketsRoutes(app: FastifyInstance, store: Store): Promise<void> {
   app.get('/api/markets', async () => {
@@ -169,6 +170,7 @@ export interface BatchRouteConfig {
   coreProgramId?: string;
   registryAddress?: string;
   getCurrentBatchAddress?: () => string | undefined;
+  getBatchReading?: () => BatchReading | null;
 }
 
 async function findLiveBatchAccount(
@@ -215,6 +217,7 @@ function batchStateToJson(batch: sdk.state.BatchState, batchAddress: string): Re
     shuffleSeed: batch.shuffleSeed.toString(),
     clearing_price: batch.clearingPrice.toString(),
     clearingPrice: batch.clearingPrice.toString(),
+    ...batchAuctionFields(batch),
     total_commitments: batch.totalCommitments,
     totalCommitments: batch.totalCommitments,
     total_revealed: batch.totalRevealed,
@@ -238,6 +241,21 @@ export async function batchRoutes(
   const LIVE_BATCH_CACHE_MS = 1_000;
 
   app.get('/api/batch/current', async () => {
+    if (cfg.getBatchReading) {
+      const reading = cfg.getBatchReading();
+      if (reading) {
+        const { batch, address, registryAddress, slot, ts, collectionWindowSlots } = reading;
+        return {
+          ...batchStateToJson(batch, address),
+          registry_address: registryAddress,
+          batch_id_counter: (batch.batchId + 1n).toString(),
+          slot,
+          ts,
+          collectionWindowSlots,
+        };
+      }
+    }
+
     const { connection, coreProgramId, registryAddress, getCurrentBatchAddress } = cfg;
 
     if (connection && coreProgramId) {

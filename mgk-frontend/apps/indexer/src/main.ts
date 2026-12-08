@@ -76,7 +76,7 @@ async function main(): Promise<void> {
       const instrumentId = typeof f.instrument_id === 'number' ? f.instrument_id : 0;
       broadcastFill(wss, instrumentId, fill);
     },
-    onBatchEvent: (event: unknown) => {
+    onBatchEvent: (event) => {
       if (!wss) return;
       broadcastBatch(wss, event);
     },
@@ -98,12 +98,7 @@ async function main(): Promise<void> {
     coreProgramId: CORE_PROGRAM_ID,
     marketSeed:manifest.marketSeed,
   });
-  await batchRoutes(app, store, {
-    connection,
-    coreProgramId: CORE_PROGRAM_ID,
-    marketSeed: manifest.marketSeed,
-    registryAddress: manifest.accounts.registry!,
-  });
+  await batchRoutes(app, store, { getBatchReading: syncer.getBatchReading });
   await userFillsRoutes(app, store);
   await portfolioRoutes(app, store);
 

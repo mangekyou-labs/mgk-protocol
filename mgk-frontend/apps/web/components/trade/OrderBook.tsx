@@ -24,7 +24,7 @@ export interface OrderBookProps {
   className?: string;
 }
 
-const BOOK_NOTE = 'Batch clears at one price. Levels are not fills.';
+const BOOK_NOTE = 'Each auction has its own clearing price. Levels are open orders.';
 
 export function OrderBook({
   status,
