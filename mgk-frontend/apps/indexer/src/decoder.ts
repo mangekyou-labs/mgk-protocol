@@ -4,6 +4,9 @@ export interface DecodedFill {
   /** The slot this fill was included in */
   slot: number;
   fillIndex: number;
+  orderId: bigint;
+  /** Settlement block time in Unix seconds. */
+  blockTime: number | null;
   /** The batch ID */
   batchId: bigint;
   /** Instrument ID */
@@ -31,6 +34,7 @@ export function decodeDfbaFills(
   batchId: bigint,
   instrumentId: number,
   txSignature: string,
+  blockTime: number | null = null,
 ): DecodedFill[] {
   const result = sdk.state.decodeResults(data);
   if (result.batchId !== batchId)
@@ -38,6 +42,8 @@ export function decodeDfbaFills(
   return result.fills
     .map((f, fillIndex) => ({
       fillIndex,
+      orderId: f.orderId,
+      blockTime,
       slot,
       batchId,
       instrumentId,

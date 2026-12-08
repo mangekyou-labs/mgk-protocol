@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import { Connection } from '@solana/web3.js';
 import { WebSocketServer } from 'ws';
 import { createStore } from './store.js';
+import { arenaCoverageRoutes } from './rest/arenaCoverage.js';
 import { healthRoutes } from './rest/health.js';
 import { marketsRoutes, candlesRoutes, tradesRoutes, bookRoutes, batchRoutes, userFillsRoutes } from './rest/routes.js';
 import { portfolioRoutes } from './rest/portfolio.js';
@@ -86,6 +87,7 @@ async function main(): Promise<void> {
     getRuntimeHealth: () => syncer.getRuntimeHealth(),
     tracker: syncer.getHealthTracker(),
   });
+  await arenaCoverageRoutes(app, store, syncer.getRuntimeHealth);
   await statusRoutes(app, {connection, store, manifest, monitoring, cacheMs: STATUS_CACHE_MS});
   await marketsRoutes(app, store);
   await candlesRoutes(app, store);

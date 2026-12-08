@@ -124,6 +124,54 @@ _Avoid_: Environment, instance
 The default namespace or a 32-byte market seed carried by an instruction and propagated through its CPI calls. It determines the canonical addresses belonging to one market.
 _Avoid_: Instrument ID (instrument numbers can repeat across markets)
 
+### Batch Arena
+
+**Clearing price**:
+The uniform price for fills in one matched auction. The bid and ask auctions in a batch can clear at different prices.
+_Avoid_: Fill price (per order), mark price, conversion price
+
+**Price improvement**:
+How much better a fill's clearing price was than its order's limit price, from the trader's side.
+_Avoid_: Slippage, savings
+
+**Trader**:
+A wallet that has a portfolio in the demo market; the identity ranked on the leaderboard and named in referrals.
+_Avoid_: User, account, portfolio (when meaning the person)
+
+**Season**:
+A configured run of whole weeks, each running from Monday 00:00 UTC to the next, with a fixed pot of arena points per week.
+_Avoid_: Competition, epoch
+
+**Season opening price**:
+The last clearing price before the season starts, used to value positions carried into the season.
+
+**Season PnL**:
+A trader's realized and unrealized gains or losses attributable to the season. Positions carried into the season start at the season opening price.
+
+**Arena points**:
+Off-chain, non-transferable devnet points shared out from a weekly pot in proportion to settled fill notional, plus referral points; never a token, airdrop or claim on anything.
+_Avoid_: Rewards, airdrop points, XP
+
+**Arena score**:
+The season ranking value, calculated by multiplying season PnL by the fourth root of season notional.
+_Avoid_: Points (points rank weeks; score ranks seasons)
+
+**Streak**:
+The number of consecutive UTC days, up to today, on which a trader had at least one settled fill.
+_Avoid_: Streak multiplier (the derived weight)
+
+**Streak multiplier**:
+The weight on a day's fills; it rises by a step for each day with a fill and falls by a step for each day without one, within fixed bounds.
+_Avoid_: Streak (the count of days)
+
+**Referral**:
+A permanent link from a referee's portfolio creation to a referrer wallet, recorded in the same transaction that created the portfolio.
+_Avoid_: Invite, affiliate code
+
+**Disqualified trader**:
+A trader who was liquidated during the season; they keep their weekly points but are not ranked by arena score.
+_Avoid_: Banned, eliminated
+
 ### Release
 
 **Acceptance gate**:

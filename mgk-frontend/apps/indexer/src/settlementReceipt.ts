@@ -39,8 +39,14 @@ export function settlementQuantities(logs: string[] | null | undefined, core: st
  * The batch one SettleBatch invocation settled, read from its own receipt. Used when
  * the Batch and Results accounts were later closed and can no longer be read.
  */
-export function settledBatchId(logs: string[] | null | undefined, core: string): bigint {
+export function closedSettlementReceipt(logs: string[] | null | undefined, core: string) {
   const receipts = coreReceipts(logs, core);
   if (receipts.length !== 1) throw new Error('Expected exactly one settlement receipt');
-  return receipts[0]!.readBigUInt64LE(0);
+  const data = receipts[0]!;
+  const count = data.readUInt16LE(8);
+  if (data.length !== 10 + count * 8) throw new Error('Incomplete settlement receipt');
+  return {
+    batchId: data.readBigUInt64LE(0),
+    quantities: Array.from({length: count}, (_, i) => data.readBigUInt64LE(10 + i * 8)),
+  };
 }
