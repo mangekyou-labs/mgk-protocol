@@ -12,6 +12,8 @@ export interface UserFill {
   slot: number;
   /** Batch ID at the time of the fill. */
   batch_id: number;
+  /** Position of the fill within its settlement result; absent from older indexers. */
+  fill_index?: number;
   /** Instrument ID. */
   instrument_id: number;
   /** 0 = taker is buy, 1 = taker is sell. */
