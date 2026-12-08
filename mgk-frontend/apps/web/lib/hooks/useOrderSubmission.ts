@@ -13,6 +13,7 @@ import * as sdk from '@mgk/sdk';
 
 import { useSafeTransaction } from '@/lib/hooks/useSafeTransaction';
 import { config } from '@/lib/config';
+import { bookFullMessage } from '@/lib/bookCapacity';
 import { resolveRegistryAddress } from '@/lib/onchainAccounts';
 import { recordSubmittedOrder } from '@/lib/submittedOrders';
 import { awaitOpenWindow, BATCH_CLOSED_MESSAGE, isBatchClosedError } from '@/lib/batchWindow';
@@ -202,6 +203,8 @@ export function usePostOrder() {
         if (!instrumentAcc) {
           throw new Error('Instrument not found on-chain.');
         }
+        const fullMessage = bookFullMessage(sdk.state.decodeRestingOrders(new Uint8Array(bookAcc.data)));
+        if (fullMessage) throw new Error(fullMessage);
         const oraclePda = sdk.state.readInstrumentOracle(
           new Uint8Array(instrumentAcc.data),
         );

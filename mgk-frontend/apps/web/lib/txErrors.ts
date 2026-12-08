@@ -17,6 +17,7 @@ export function describeTxError(raw: string): string {
   if (/unexpected error/i.test(raw)) {
     return 'Your wallet could not send this transaction. Nothing was sent; try again.';
   }
+  if (/InstructionError/.test(raw)) return 'The network rejected this order. Nothing was signed.';
   if (raw.startsWith(SIMULATION_PREFIX)) return `${raw.slice(SIMULATION_PREFIX.length).replace(/\.$/, '')}. Nothing was signed.`;
   if (friendlyRpcError(raw) !== raw) return 'Network busy. Try again in a moment.';
   return raw.split('\n')[0]!.trim();

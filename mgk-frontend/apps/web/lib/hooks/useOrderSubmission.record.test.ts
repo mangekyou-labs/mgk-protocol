@@ -24,7 +24,7 @@ vi.mock('@/lib/batchWindow', async importOriginal => ({
 }));
 vi.mock('@mgk/sdk', async importOriginal => {
   const actual = await importOriginal<typeof import('@mgk/sdk')>();
-  return { ...actual, confirmSignature, state: { ...actual.state, readInstrumentOracle: () => new PublicKey(new Uint8Array(32).fill(9)) } };
+  return { ...actual, confirmSignature, state: { ...actual.state, readInstrumentOracle: () => new PublicKey(new Uint8Array(32).fill(9)), decodeRestingOrders: () => [] } };
 });
 
 import { usePostOrder } from './useOrderSubmission';
