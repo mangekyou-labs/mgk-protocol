@@ -4,6 +4,10 @@ export interface DecodedFill {
   /** The slot this fill was included in */
   slot: number;
   fillIndex: number;
+  /** Position of the settlement transaction within its slot, from the oldest-first signature listing. */
+  txPosition?: number;
+  /** Position of the SettleBatch instruction within its transaction. */
+  ixPosition?: number;
   orderId: bigint;
   /** Settlement block time in Unix seconds. */
   blockTime: number | null;

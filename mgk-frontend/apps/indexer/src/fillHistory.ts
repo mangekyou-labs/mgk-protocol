@@ -23,6 +23,9 @@ export interface VerifiedFill {
   is_maker: number;
   order_id: string;
   block_time: number;
+  /** Canonical position of the settlement within its slot; null for rows stored before it was captured. */
+  tx_position: number | null;
+  ix_position: number | null;
 }
 
 interface ReplayTime {
@@ -66,17 +69,20 @@ export function createFillHistory(db: Database) {
   `);
   const insert = db.prepare(`
     INSERT INTO fills (slot, batch_id, instrument_id, taker_side, price, qty, taker_pubkey, maker_pubkey,
-      tx_signature, is_maker, fill_index, order_id, block_time)
+      tx_signature, is_maker, fill_index, order_id, block_time, tx_position, ix_position)
     VALUES (@slot, @batchId, @instrumentId, @takerSide, @price, @qty, @takerPubkey, @makerPubkey, @signature,
-      @isMaker, @fillIndex, @orderId, @blockTime)
+      @isMaker, @fillIndex, @orderId, @blockTime, @txPosition, @ixPosition)
     ON CONFLICT(tx_signature, slot, batch_id, fill_index) DO NOTHING
   `);
   const verifyExisting = db.prepare(`
-    UPDATE fills SET order_id = @orderId, block_time = @blockTime
+    UPDATE fills SET order_id = @orderId, block_time = @blockTime,
+      tx_position = COALESCE(tx_position, @txPosition), ix_position = COALESCE(ix_position, @ixPosition)
     WHERE tx_signature = @signature AND slot = @slot AND batch_id = @batchId AND fill_index = @fillIndex
       AND instrument_id = @instrumentId AND taker_side = @takerSide AND price = @price AND qty = @qty
       AND taker_pubkey = @takerPubkey AND maker_pubkey = @makerPubkey AND is_maker = @isMaker
       AND (order_id IS NULL OR order_id = @orderId) AND (block_time IS NULL OR block_time = @blockTime)
+      AND (tx_position IS NULL OR @txPosition IS NULL OR tx_position = @txPosition)
+      AND (ix_position IS NULL OR @ixPosition IS NULL OR ix_position = @ixPosition)
   `);
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_fills_verified_time ON fills(block_time)
@@ -84,11 +90,20 @@ export function createFillHistory(db: Database) {
   `);
   const verifiedFills = db.prepare(`
     SELECT slot, batch_id, fill_index, instrument_id, taker_side, price, qty, taker_pubkey, maker_pubkey,
-      tx_signature, is_maker, order_id, block_time
+      tx_signature, is_maker, order_id, block_time, tx_position, ix_position
     FROM fills
     WHERE order_id IS NOT NULL AND block_time >= ? AND block_time < ?
-    ORDER BY slot, id
+    ORDER BY slot, tx_position, ix_position, fill_index, id
   `);
+  // A slot with two or more settlements is ordered only when every row carries its position.
+  const unorderedSlots = db.prepare(`
+    SELECT slot FROM fills
+    WHERE order_id IS NOT NULL AND block_time >= ? AND block_time < ?
+    GROUP BY slot
+    HAVING COUNT(DISTINCT hex(tx_signature) || ':' || batch_id) > 1
+      AND SUM(tx_position IS NULL OR ix_position IS NULL) > 0
+    ORDER BY slot
+  `).pluck();
   const settlementFills = db.prepare(`
     SELECT fill_index AS fillIndex, qty FROM fills
     WHERE tx_signature = ? AND slot = ? AND batch_id = ?
@@ -108,6 +123,8 @@ export function createFillHistory(db: Database) {
         signature: Buffer.from(fill.txSignature),
         isMaker: Number(fill.isMaker),
         orderId: fill.orderId.toString(),
+        txPosition: fill.txPosition ?? null,
+        ixPosition: fill.ixPosition ?? null,
       };
       if (insert.run(row).changes > 0) return true;
       // A restart can revisit fills from an earlier segment of the same slot.
@@ -116,6 +133,8 @@ export function createFillHistory(db: Database) {
     },
     getVerifiedFills: (fromBlockTime: number, toBlockTime: number) =>
       verifiedFills.all(fromBlockTime, toBlockTime) as VerifiedFill[],
+    getUnorderedSlots: (fromBlockTime: number, toBlockTime: number) =>
+      unorderedSlots.all(fromBlockTime, toBlockTime) as number[],
     recordReplayTimes(blockTimesMs: ReadonlyMap<number, number>) {
       for (const [slot, timeMs] of blockTimesMs) recordReplayTime.run(slot, timeMs / 1000);
     },

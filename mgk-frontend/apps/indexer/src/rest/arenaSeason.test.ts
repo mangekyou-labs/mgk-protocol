@@ -121,6 +121,53 @@ it('selects the last qualifying fill in settlement order when both auctions shar
   expect(body.valuation).toMatchObject({ price: 128, blockTime: start + 50 });
 });
 
+/** One settled Result at an explicit slot and in-slot position; the caller controls insertion order. */
+function settleAt(at: number, txPosition: number | undefined, blockTime: number, fills: [PublicKey, 'buy' | 'sell', 'taker' | 'maker', number, number][], ixPosition = 0) {
+  batch += 1;
+  fills.forEach(([portfolio, side, role, price, qty], fillIndex) => {
+    const auction = (side === 'buy') === (role === 'maker') ? 0 : 1;
+    store.fillHistory.captureFill({
+      slot: at, batchId: BigInt(batch), instrumentId: 0, takerSide: auction === 0 ? 1 : 0, price: usd(price),
+      qty: usd(qty), takerPubkey: portfolio.toBuffer(), makerPubkey: portfolio.toBuffer(),
+      txSignature: `settle-${batch}`, isMaker: role === 'maker', fillIndex, orderId: BigInt(++ids), blockTime,
+      txPosition, ixPosition,
+    });
+  });
+}
+
+it('orders two settlements in one slot by transaction position, not insertion order', async () => {
+  create(ari, ariW, 100, start - 4000);
+  settle(start - 10, [[maker, 'buy', 'maker', 100, 1]]);
+  settle(start + 10, [[ari, 'buy', 'taker', 100, 1], [maker, 'sell', 'maker', 100, 1]]);
+  // Same slot and block time. The later transaction is stored first (a retry or restart can do this).
+  settleAt(500, 1, start + 50, [[maker, 'buy', 'maker', 130, 1]]);
+  settleAt(500, 0, start + 50, [[maker, 'sell', 'maker', 126, 1]]);
+  const body = (await season1()).json();
+  expect(body.valuation).toMatchObject({ price: 130, blockTime: start + 50 });
+  expect(body.rows[0]).toMatchObject({ wallet: ariW.toBase58(), seasonPnl: 30 });
+});
+
+it('orders two settlements inside one transaction by instruction position', async () => {
+  create(ari, ariW, 100, start - 4000);
+  settleAt(500, 0, start + 50, [[maker, 'buy', 'maker', 140, 1]], 1);
+  settleAt(500, 0, start + 50, [[ari, 'buy', 'taker', 100, 1], [maker, 'sell', 'maker', 100, 1]], 0);
+  expect((await season1()).json().valuation).toMatchObject({ price: 140 });
+});
+
+it('withholds standings while same-slot settlements from before position capture are unordered', async () => {
+  create(ari, ariW, 100, start - 4000);
+  settle(start - 10, [[maker, 'buy', 'maker', 100, 1]]);
+  settle(start + 10, [[ari, 'buy', 'taker', 100, 1], [maker, 'sell', 'maker', 100, 1]]);
+  settleAt(500, undefined, start + 50, [[maker, 'buy', 'maker', 130, 1]]);
+  settleAt(500, undefined, start + 50, [[maker, 'sell', 'maker', 126, 1]]);
+  expect((await season1()).json()).toMatchObject({ coverage: { status: 'recoverable', reason: 'ordering-unverified' }, rows: [] });
+  // Replaying the slot re-derives the position of the retained rows.
+  batch -= 2; ids -= 2;
+  settleAt(500, 1, start + 50, [[maker, 'buy', 'maker', 130, 1]]);
+  settleAt(500, 0, start + 50, [[maker, 'sell', 'maker', 126, 1]]);
+  expect((await season1()).json()).toMatchObject({ coverage: { status: 'verified' }, valuation: { price: 130 } });
+});
+
 const liquidation = (victim: PublicKey, recipient: PublicKey, blockTime: number) => {
   store.recordArenaAttribution({
     portfolioCreations: [],

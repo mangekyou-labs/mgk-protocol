@@ -61,7 +61,10 @@ function readCoverage(
   const liquidationsCaptured = !requireLiquidationCapture || (attribution !== null && capture.capturedFromSlot !== null &&
     processedThroughSlot !== null && attribution.capturedFromSlot <= capture.capturedFromSlot &&
     attribution.capturedThroughSlot >= processedThroughSlot);
+  // Season standings also read the pre-season opening price. Without a canonical position, same-slot settlements cannot be ordered.
+  const unordered = store.fillHistory.getUnorderedSlots(requireLiquidationCapture ? 0 : periodStart, periodEnd).length > 0;
   const reason = affected.length > 0 ? 'settlement-gap'
+    : unordered ? 'ordering-unverified'
     : unmatched.length > 0 ? 'wallet-attribution'
     : !bounds.first || bounds.first.blockTime >= season.start ? 'replay-incomplete'
     : !bounds.last || bounds.last.blockTime < (phase === 'closed' ? periodEnd : now) ? 'replay-incomplete'
@@ -166,7 +169,8 @@ export function readTraderReferrals(
   const latest = [...history].reverse().find(item => item.row)?.row;
   const recentFills = portfolio === null ? [] : fills
     .filter(fill => bs58.encode(fill.taker_pubkey) === portfolio)
-    .sort((a, b) => b.block_time - a.block_time || b.slot - a.slot || b.fill_index - a.fill_index)
+    .sort((a, b) => b.block_time - a.block_time || b.slot - a.slot || (b.tx_position ?? 0) - (a.tx_position ?? 0) ||
+      (b.ix_position ?? 0) - (a.ix_position ?? 0) || b.fill_index - a.fill_index)
     .slice(0, RECENT_FILLS)
     .map(fill => ({
       orderId: fill.order_id, batchId: String(fill.batch_id),

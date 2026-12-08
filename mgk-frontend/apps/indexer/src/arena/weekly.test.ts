@@ -16,7 +16,7 @@ function fill(portfolio: string, block_time: number, qty = 1, is_maker = 0): Ver
     slot: 500 + block_time - start, batch_id: 1, fill_index: 0, instrument_id: 0,
     taker_side: 0, price: 100_000_000, qty: qty * 1_000_000,
     taker_pubkey: new PublicKey(portfolio).toBuffer(), maker_pubkey: new PublicKey(portfolio).toBuffer(),
-    tx_signature: Buffer.alloc(0), is_maker, order_id: '1', block_time,
+    tx_signature: Buffer.alloc(0), is_maker, order_id: '1', block_time, tx_position: null, ix_position: null,
   };
 }
 

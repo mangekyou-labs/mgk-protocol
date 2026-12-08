@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS fills (
   is_maker INTEGER NOT NULL DEFAULT 0,
   order_id TEXT,
   block_time INTEGER,
+  tx_position INTEGER,
+  ix_position INTEGER,
   UNIQUE (tx_signature, slot, batch_id, fill_index)
 );
 CREATE INDEX IF NOT EXISTS idx_fills_instrument_slot
@@ -210,12 +212,15 @@ export function createStore(dbPath = ':memory:', deploymentIdentity?: string): S
       db.exec('ALTER TABLE fills RENAME TO legacy_fills; DROP INDEX IF EXISTS idx_fills_instrument_slot;');
       db.exec(FILL_SCHEMA);
       const sharedColumns = ['id', 'fill_index', 'slot', 'batch_id', 'instrument_id', 'taker_side', 'price', 'qty',
-        'taker_pubkey', 'maker_pubkey', 'tx_signature', 'is_maker', 'order_id', 'block_time']
+        'taker_pubkey', 'maker_pubkey', 'tx_signature', 'is_maker', 'order_id', 'block_time', 'tx_position', 'ix_position']
         .filter(column => columns.has(column)).join(', ');
       db.exec(`INSERT INTO fills (${sharedColumns}) SELECT ${sharedColumns} FROM legacy_fills; DROP TABLE legacy_fills;`);
     } else {
       if (!columns.has('order_id')) db.exec('ALTER TABLE fills ADD COLUMN order_id TEXT');
       if (!columns.has('block_time')) db.exec('ALTER TABLE fills ADD COLUMN block_time INTEGER');
+      // Additive: legacy rows keep their ids and a NULL position until a replay re-derives it.
+      if (!columns.has('tx_position')) db.exec('ALTER TABLE fills ADD COLUMN tx_position INTEGER');
+      if (!columns.has('ix_position')) db.exec('ALTER TABLE fills ADD COLUMN ix_position INTEGER');
     }
   })();
 
