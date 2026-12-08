@@ -123,3 +123,23 @@ it('warns when indexer data is stale', async () => {
   render(<TraderProfile wallet={wallet(2)} />);
   expect(await screen.findByText('Indexer data is stale.')).toBeInTheDocument();
 });
+
+it('shows the no-season state when the indexer has no season scheduled', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ error: 'No Arena season scheduled' }) })));
+  render(<TraderProfile wallet={wallet(2)} />);
+  expect(await screen.findByText('No Arena season is scheduled yet.')).toBeInTheDocument();
+  expect(screen.queryByText('Loading profile…')).toBeNull();
+  expect(screen.queryByText(/unavailable right now/)).toBeNull();
+});
+
+it('still shows the retrying message after repeated genuine failures', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
+    render(<TraderProfile wallet={wallet(2)} />);
+    await vi.advanceTimersByTimeAsync(15_000 * 10);
+    expect(screen.getByText('This profile is unavailable right now. Retrying…')).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});

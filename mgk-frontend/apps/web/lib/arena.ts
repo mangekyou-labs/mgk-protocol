@@ -124,8 +124,13 @@ export interface TraderProfile {
   freshness: { status: 'fresh' | 'stale' };
 }
 
-export const fetchArenaTrader = (wallet: string, signal: AbortSignal) =>
-  getJson<TraderProfile>(`/api/arena/traders/${wallet}`, signal);
+/** Resolves to `null` when the indexer has no season scheduled (its only 404 on this route). */
+export async function fetchArenaTrader(wallet: string, signal: AbortSignal): Promise<TraderProfile | null> {
+  const response = await fetch(`${config.indexerUrl}/api/arena/traders/${wallet}`, { signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Indexer ${response.status}`);
+  return (await response.json()) as TraderProfile;
+}
 
 /** Day and week lengths in seconds; the indexer keeps the same season calendar. */
 export const DAY_SECONDS = 86_400;
