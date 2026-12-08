@@ -9,7 +9,7 @@ const confirmSignature = vi.hoisted(() => vi.fn());
 const safeSend = vi.hoisted(() => vi.fn());
 const record = vi.hoisted(() => vi.fn());
 // Book bytes the RPC mock serves: the initial read, then the re-read inside the builder.
-const book = vi.hoisted(() => ({ initial: new Uint8Array(), atBuild: new Uint8Array() }));
+const book = vi.hoisted(() => ({ initial: new Uint8Array() as Uint8Array, atBuild: new Uint8Array() as Uint8Array }));
 
 vi.mock('@solana/wallet-adapter-react', () => ({
   useWallet: () => ({ publicKey: wallet, sendTransaction: vi.fn() }),
