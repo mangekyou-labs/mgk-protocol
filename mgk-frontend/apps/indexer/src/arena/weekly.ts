@@ -9,12 +9,21 @@ const MAKER_WEIGHT = 15n;
 const TAKER_WEIGHT = 10n;
 const BASE_MULTIPLIER = 10;
 const MAX_MULTIPLIER = 15;
+const REFERRER_SHARE = 0.1;
+const REFEREE_BONUS = 0.05;
+const BONUS_THRESHOLD = 1_000n * BigInt(RAW_NOTIONAL_PER_USD);
 
 export interface ArenaSeason {
   start: number;
   weeks: number;
   weeklyPot: number;
   protocolMaker: string;
+}
+
+export interface ReferralWeek {
+  referrer: string;
+  points: number;
+  referees: { wallet: string; points: number }[];
 }
 
 export interface WeeklyRow {
@@ -52,7 +61,11 @@ export function scoreWeekly(
   fills: readonly VerifiedFill[],
   portfolioCreations: readonly { portfolio: string; wallet: string }[],
   throughTime: number,
+  referrals: readonly { wallet: string; referrer: string }[] = [],
 ) {
+  const referrerOf = new Map(referrals.map(({ wallet, referrer }) => [wallet, referrer]));
+  const seasonNotional = new Map<string, bigint>();
+  const bonusWeek = new Map<string, number>();
   const owners = new Map(portfolioCreations.map(({ portfolio, wallet }) => [portfolio, wallet]));
   const end = config.start + config.weeks * WEEK;
   const streaks = new Map<string, Streak>();
@@ -96,6 +109,9 @@ export function scoreWeekly(
     else trader.taker += weighted * BigInt(MULTIPLIER_SCALE);
     trader.bonus += weighted * BigInt(streak.multiplier - BASE_MULTIPLIER);
     trader.notional += notional;
+    const crossed = (seasonNotional.get(wallet) ?? 0n) + notional;
+    seasonNotional.set(wallet, crossed);
+    if (crossed >= BONUS_THRESHOLD && !bonusWeek.has(wallet)) bonusWeek.set(wallet, weeks.indexOf(week));
     Object.assign(trader, streak);
     week.traders.set(wallet, trader);
   }
@@ -111,28 +127,45 @@ export function scoreWeekly(
     });
     const total = ranked.reduce((sum, row) => sum + rawPoints(row), 0n);
     const potShare = (value: bigint) => total === 0n ? 0 : Number(value) / Number(total) * config.weeklyPot;
-    const rows: WeeklyRow[] = ranked.map((row, i) => {
+    const referralTotals = new Map<string, ReferralWeek>();
+    const bonuses = new Map<string, number>();
+    for (const row of ranked) {
+      const referrer = referrerOf.get(row.wallet);
+      if (!referrer) continue;
+      const pot = potShare(rawPoints(row));
+      if (index >= (bonusWeek.get(row.wallet) ?? Infinity)) bonuses.set(row.wallet, pot * REFEREE_BONUS);
+      // The share is taken from pot-share points only, so the referee bonus never stacks.
+      const entry = referralTotals.get(referrer) ?? { referrer, points: 0, referees: [] };
+      entry.points += pot * REFERRER_SHARE;
+      entry.referees.push({ wallet: row.wallet, points: pot * REFERRER_SHARE });
+      referralTotals.set(referrer, entry);
+    }
+    const rows: WeeklyRow[] = ranked.map(row => {
       const idleDays = asOfDay - row.lastDay;
-      const points = potShare(rawPoints(row));
+      const potSharePoints = potShare(rawPoints(row));
+      const refereeBonus = bonuses.get(row.wallet) ?? 0;
+      const referralShare = referralTotals.get(row.wallet)?.points ?? 0;
       return {
-        rank: i + 1,
+        rank: 0,
         wallet: row.wallet,
         portfolio: row.portfolio,
         notional: Number(row.notional) / RAW_NOTIONAL_PER_USD,
-        points,
-        potSharePoints: points,
+        points: potSharePoints + refereeBonus + referralShare,
+        potSharePoints,
         streak: idleDays === 0 ? row.days : 0,
         streakMultiplier: Math.max(BASE_MULTIPLIER, row.multiplier - idleDays) / MULTIPLIER_SCALE,
         breakdown: {
           taker: potShare(row.taker),
           maker: potShare(row.maker),
           streakBonus: potShare(row.bonus),
-          refereeBonus: 0,
-          referralShare: 0,
+          refereeBonus,
+          referralShare,
         },
       };
-    });
+    }).sort((a, b) => b.points - a.points || (a.wallet < b.wallet ? -1 : a.wallet > b.wallet ? 1 : 0))
+      .map((row, i) => ({ ...row, rank: i + 1 }));
     return { week, start: end - WEEK, end, allocatedPoints: total === 0n ? 0 : config.weeklyPot, rows,
+      referrals: [...referralTotals.values()],
       unmatchedPortfolios: [...unmatchedPortfolios].sort() };
   });
 }

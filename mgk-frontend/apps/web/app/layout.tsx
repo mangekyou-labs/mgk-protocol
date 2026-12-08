@@ -3,6 +3,7 @@ import { Inter, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { TxToaster } from '@/components/common/TxToast';
 import { Header } from '@/components/layout/Header';
+import { ReferralCapture } from '@/components/providers/ReferralCapture';
 import { SolanaProvider } from '@/components/providers/SolanaProvider';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 
@@ -37,6 +38,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col has-[[data-viewport-lock]]:h-dvh">
         <ThemeProvider>
           <SolanaProvider>
+            <ReferralCapture />
             <Header />
             <div className="flex-1 flex flex-col min-h-0">
               {children}

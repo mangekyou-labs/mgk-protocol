@@ -84,6 +84,15 @@ it('shows a connected viewer without a weekly rank as unranked and pins no row',
   expect(screen.getAllByRole('row')).toHaveLength(1 + 10);
 });
 
+it('shows referral-only points for an unranked referrer', async () => {
+  const referrer = wallet(98);
+  mocks.publicKey = referrer;
+  serve(() => standings({ wallet: referrer.toBase58(), rank: null, points: 66.5, breakdown: { referralShare: 66.5 } }));
+  render(<ArenaDesk />);
+  expect(await screen.findByTestId('viewer-unranked')).toHaveTextContent('Referral points: 66.5');
+  expect(screen.queryByTestId('viewer-row')).toBeNull();
+});
+
 it('marks incomplete history unavailable instead of showing ranks', async () => {
   const stranger = wallet(99);
   mocks.publicKey = stranger;

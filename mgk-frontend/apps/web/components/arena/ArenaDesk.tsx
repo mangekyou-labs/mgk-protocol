@@ -101,6 +101,7 @@ function ViewerPanel({ standings, wallet }: { standings: ArenaStandings; wallet:
     body = (
       <p className="px-3 py-4 text-xs text-text-muted" data-testid="viewer-unranked">
         Unranked this week. Settled fills in this week put you on the board.
+        {viewer?.points ? <span className="mt-2 block font-mono tabular-nums text-text">Referral points: {points.format(viewer.points)}</span> : null}
       </p>
     );
   } else {
