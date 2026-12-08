@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 
@@ -185,7 +186,7 @@ function StandingsTable({ standings, wallet }: { standings: ArenaStandings; wall
     <tr key={row.wallet} className={className} data-testid={own ? 'viewer-row' : undefined}>
       <td className="px-3 py-2.5 text-text-muted">{row.rank}</td>
       <td className="px-3 py-2.5">
-        {short(row.wallet)}
+        <Link href={`/arena/${row.wallet}`} className="underline decoration-border-strong underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">{short(row.wallet)}</Link>
         {own && <span className="ml-2 font-sans text-[10px] text-text-muted">You</span>}
         {row.disqualified && <LiquidatedBadge />}
       </td>
@@ -268,7 +269,7 @@ function SeasonTable({ standings, wallet }: { standings: SeasonStandings; wallet
     <tr key={row.wallet} className={className} data-testid={own ? 'viewer-row' : undefined}>
       <td className="px-3 py-2.5 text-text-muted">{row.rank}</td>
       <td className="px-3 py-2.5">
-        {short(row.wallet)}
+        <Link href={`/arena/${row.wallet}`} className="underline decoration-border-strong underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">{short(row.wallet)}</Link>
         {own && <span className="ml-2 font-sans text-[10px] text-text-muted">You</span>}
       </td>
       <td className="px-3 py-2.5 text-right font-medium">{score.format(row.arenaScore ?? 0)}</td>

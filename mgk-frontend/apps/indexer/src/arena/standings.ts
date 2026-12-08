@@ -1,9 +1,13 @@
+import bs58 from 'bs58';
 import type { Store } from '../store.js';
 import type { SyncerRuntimeHealth } from '../syncer.js';
 import { scoreSeason } from './season.js';
 import { scoreWeekly, WEEK, type ArenaSeason } from './weekly.js';
 
 const FRESH_FOR_MS = 120_000;
+const RECENT_FILLS = 20;
+/** Fill prices and quantities are fixed-point with six decimals. */
+const FILL_UNIT = 1e6;
 
 export function readArenaSeason(season: ArenaSeason, nowMs: number) {
   const week = Math.floor((nowMs / 1000 - season.start) / WEEK) + 1;
@@ -149,6 +153,28 @@ export function readTraderReferrals(
     return { week, points: earnedHere?.points ?? 0, row: rows.find(row => row.wallet === wallet) ?? null };
   });
   const referred = referrals.filter(item => item.referrer === wallet);
+  const total = { taker: 0, maker: 0, streakBonus: 0, refereeBonus: 0, referralShare: 0 };
+  const weeksOut = history.map(({ week, points, row }) => {
+    const breakdown = row?.breakdown ?? { taker: 0, maker: 0, streakBonus: 0, refereeBonus: 0, referralShare: points };
+    for (const key of Object.keys(total) as (keyof typeof total)[]) total[key] += breakdown[key];
+    return {
+      week, referralShare: points, refereeBonus: row?.breakdown.refereeBonus ?? 0, points: row?.points ?? points,
+      rank: row?.rank ?? null, notional: row?.notional ?? 0, breakdown,
+    };
+  });
+  // Streak and multiplier come from the latest week with fills, as of that week.
+  const latest = [...history].reverse().find(item => item.row)?.row;
+  const recentFills = portfolio === null ? [] : fills
+    .filter(fill => bs58.encode(fill.taker_pubkey) === portfolio)
+    .sort((a, b) => b.block_time - a.block_time || b.slot - a.slot || b.fill_index - a.fill_index)
+    .slice(0, RECENT_FILLS)
+    .map(fill => ({
+      orderId: fill.order_id, batchId: String(fill.batch_id),
+      week: Math.floor((fill.block_time - season.start) / WEEK) + 1,
+      role: fill.is_maker !== 0 ? 'maker' as const : 'taker' as const,
+      price: fill.price / FILL_UNIT, qty: fill.qty / FILL_UNIT, notional: fill.price * fill.qty / FILL_UNIT ** 2,
+      blockTime: fill.block_time, signature: fill.tx_signature.toString(),
+    }));
   return {
     wallet,
     portfolio,
@@ -160,9 +186,11 @@ export function readTraderReferrals(
       referees: referred.map(({ wallet: referee }) => ({ wallet: referee, points: byReferee.get(referee) ?? 0 })),
       referredBy: referrals.find(item => item.wallet === wallet)?.referrer ?? null,
     },
-    weeks: history.map(({ week, points, row }) => ({
-      week, referralShare: points, refereeBonus: row?.breakdown.refereeBonus ?? 0, points: row?.points ?? points,
-      rank: row?.rank ?? null,
-    })),
+    streak: latest?.streak ?? 0,
+    streakMultiplier: latest?.streakMultiplier ?? 1,
+    breakdown: total,
+    points: weeksOut.reduce((sum, item) => sum + item.points, 0),
+    weeks: weeksOut,
+    fills: recentFills,
   };
 }
