@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { BatchEvent } from './decoder.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Server } from 'node:http';
 
@@ -98,8 +98,12 @@ export function broadcastFill(
   }
 }
 
-export function broadcastBatch(wss: WebSocketServer, data: unknown): void {
-  const msg: ServerMessage = { type: 'batch', data };
+export function broadcastBatch(wss: WebSocketServer, event: BatchEvent): void {
+  const { batchId, closeSlot, vwap, ...fields } = event;
+  const msg: ServerMessage = {
+    type: 'batch',
+    data: { ...fields, batchId: batchId.toString(), closeSlot: closeSlot.toString(), vwap: vwap.toString() },
+  };
   const payload = JSON.stringify(msg);
   for (const ws of wss.clients) {
     if (ws.readyState === ws.OPEN) ws.send(payload);

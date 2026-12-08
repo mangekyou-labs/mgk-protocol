@@ -1,0 +1,33 @@
+@property --auction-progress {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0turn;
+}
+
+.ring {
+  background: conic-gradient(var(--color-accent) var(--auction-progress), var(--color-surface-3) 0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ring {
+    transition: --auction-progress 300ms ease-out;
+  }
+
+  .depth {
+    animation: auction-level 200ms ease-out;
+    transition: transform 300ms ease-out;
+  }
+
+  .results {
+    animation: auction-clear 300ms ease-out;
+  }
+}
+
+@keyframes auction-clear {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+@keyframes auction-level {
+  from { transform: scaleX(0); }
+}
