@@ -526,7 +526,7 @@ No reveal-specific flag.
 
 | Choice | v1 |
 |--------|-----|
-| Ingestion | WebSocket `logsSubscribe` / `onLogs` on core+matcher program IDs; optional accountSubscribe on Batch + Book PDAs |
+| Ingestion | WebSocket `logsSubscribe` / `onLogs` on the core program ID only (the matcher runs only by CPI from core, so its logs arrive in core transactions); optional accountSubscribe on Batch + Book PDAs |
 | Storage | SQLite (existing mgk indexer) or Postgres later |
 | Idempotency | Unique key `(signature, event_index)` or `(slot, tx_index, log_index)` |
 | Backfill | Slot-range getSignaturesForAddress + reparse (`apps/indexer/src/backfill.ts` + boot backfill shipped; lag/health remaining) |

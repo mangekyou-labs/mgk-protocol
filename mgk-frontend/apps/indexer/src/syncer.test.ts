@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Keypair, MessageV0, PublicKey } from '@solana/web3.js';
 import { createStore } from './store.js';
 import { createSyncer, describeSyncError } from './syncer.js';
+import type { BatchEvent } from './decoder.js';
 import { layouts } from '../../../packages/layout/index.js';
 import { instructions } from '../../../packages/layout/instructions.js';
 import * as sdk from '@mgk/sdk';
@@ -621,11 +622,21 @@ describe('syncer - lifecycle', () => {
   it('truthful subscription health sets flags true only after onLogs and false on stop', async () => {
     const rpc = fakeRpc([], {slot: 100});
     const {syncer, store} = syncerFor(rpc);
-    expect(syncer.getRuntimeHealth().subscriptions).toEqual({ core: false, matcher: false });
+    expect(syncer.getRuntimeHealth().subscriptions).toEqual({ core: false });
     await syncer.start();
-    expect(syncer.getRuntimeHealth().subscriptions).toEqual({ core: true, matcher: true });
+    expect(syncer.getRuntimeHealth().subscriptions).toEqual({ core: true });
     await syncer.stop();
-    expect(syncer.getRuntimeHealth().subscriptions).toEqual({ core: false, matcher: false });
+    expect(syncer.getRuntimeHealth().subscriptions).toEqual({ core: false });
+    store.close();
+  });
+
+  it('subscribes to core logs only: a matcher log always arrives with its core transaction', async () => {
+    const rpc = fakeRpc([], {slot: 100});
+    const {syncer, store} = syncerFor(rpc);
+    await syncer.start();
+    const onLogs = (rpc.connection as unknown as {onLogs: ReturnType<typeof vi.fn>}).onLogs;
+    expect(onLogs.mock.calls.map(([pk]) => (pk as PublicKey).toBase58())).toEqual([corePk.toBase58()]);
+    await syncer.stop();
     store.close();
   });
 
@@ -642,6 +653,46 @@ describe('syncer - lifecycle', () => {
     (coreCall[1] as () => void)();
     await new Promise(r => setTimeout(r, 0));
     expect(accountReads).toBe(afterStart + 1);
+    await syncer.stop();
+    store.close();
+  });
+
+  it('a core log refreshes the known batch with one account read and records its phase change', async () => {
+    const rpc = fakeRpc([], {slot: 100});
+    const registryPk = sdk.deriveRegistryPda(corePk, {marketSeed: undefined})[0];
+    const registry = Buffer.alloc(layouts.Registry.size); registry[0] = layouts.Registry.discriminator!; registry[1] = 1;
+    const batch = (id: bigint, status: number) => {
+      const data = Buffer.alloc(layouts.Batch.size); data[0] = layouts.Batch.discriminator!; data[1] = 1;
+      data.writeBigUInt64LE(id, 8); data[16] = status;
+      return {owner: corePk, data};
+    };
+    const chain = new Map<string, unknown>();
+    const setChain = (counter: bigint, status: number) => {
+      registry.writeBigUInt64LE(counter, 44);
+      chain.set(registryPk.toBase58(), {owner: corePk, data: registry});
+      chain.set(sdk.deriveBatchPda(counter - 1n, corePk, {marketSeed: undefined})[0].toBase58(), batch(counter - 1n, status));
+    };
+    const reads: PublicKey[][] = [];
+    (rpc.connection as {getMultipleAccountsInfo: unknown}).getMultipleAccountsInfo = async (keys: PublicKey[]) => {
+      reads.push(keys);
+      return keys.map(k => chain.get(k.toBase58()) ?? null);
+    };
+    const events: BatchEvent[] = [];
+    const store = createStore(':memory:');
+    const syncer = createSyncer({connection: rpc.connection, store, coreProgramId: corePk.toBase58(),
+      matcherProgramId: matcherPk.toBase58(), startSlot: 100, onBatchEvent: e => events.push(e as BatchEvent)});
+    setChain(8n, 0);
+    await syncer.start();
+    await new Promise(r => setTimeout(r, 0));
+
+    setChain(8n, 1);
+    reads.length = 0;
+    const onLogs = (rpc.connection as unknown as {onLogs: ReturnType<typeof vi.fn>}).onLogs;
+    (onLogs.mock.calls[0]![1] as () => void)();
+    await new Promise(r => setTimeout(r, 0));
+
+    expect(reads).toHaveLength(1);
+    expect(events.map(e => [e.batchId, e.phase])).toEqual([[7n, 0], [7n, 1]]);
     await syncer.stop();
     store.close();
   });

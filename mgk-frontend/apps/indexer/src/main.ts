@@ -66,6 +66,9 @@ async function main(): Promise<void> {
     startSlot: manifest.startSlot!,
     // Log subscriptions trigger syncs; polling is only a fallback (each tick costs 2 RPC credits).
     pollIntervalMs: 30_000,
+    // Batch phase changes only through core transactions, whose logs already
+    // trigger a refresh; this poll only covers a dropped subscription.
+    batchPollIntervalMs: 60_000,
     onFill: (fill) => {
       if (!wss) return;
       const f = fill as Record<string, unknown>;

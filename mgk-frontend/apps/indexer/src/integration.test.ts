@@ -123,7 +123,7 @@ describe('indexer integration', () => {
         lastSyncErrorAt: null,
         lastSyncError: null,
         lastHeartbeat: Date.now(),
-        subscriptions: { core: true, matcher: false },
+        subscriptions: { core: true },
         lastBatch: { batchId: 2, phase: 3, ts: 1_700_000_180 },
         inFlight: false,
       }),
@@ -138,7 +138,7 @@ describe('indexer integration', () => {
     expect(body.latestIndexedSlot).toBe(150);
     expect(body.rpcSlot).toBe(200);
     expect(body.slotLag).toBe(50);
-    expect(body.subscriptions).toEqual({ core: true, matcher: false });
+    expect(body.subscriptions).toEqual({ core: true });
     expect(body.lastBatch).toMatchObject({
       batchId: 2,
       phase: 3,

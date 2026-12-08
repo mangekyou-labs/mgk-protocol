@@ -18,7 +18,7 @@ const HEALTHY_RESPONSE: IndexerHealthResponse = {
   slotLag: 2,
   lastSuccessfulSyncAt: 1700000000000,
   lastSyncErrorAt: null,
-  subscriptions: { core: true, matcher: true },
+  subscriptions: { core: true },
   lastBatch: { batchId: 1, phase: 0, ts: 1700000000000 },
   lastReconciledSlot: 5000,
   lastSuccessfulPollAt: 1700000000000,
