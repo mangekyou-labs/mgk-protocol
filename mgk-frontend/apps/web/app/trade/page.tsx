@@ -14,6 +14,7 @@ import { SystemStatus } from '@/components/trade/SystemStatus';
 import { DemoNotice } from '@/components/layout/DemoNotice';
 import { StatusBar } from '@/components/trade/StatusBar';
 import { BottomPanel } from '@/components/trade/BottomPanel';
+import { FillToasts } from '@/components/trade/FillToasts';
 import { BottomTabs } from '@/components/trade/BottomTabs';
 import { OrderDrawer } from '@/components/trade/OrderDrawer';
 import { PhonePanels } from '@/components/trade/PhonePanels';
@@ -229,6 +230,7 @@ export default function TradePage() {
 
   return (
     <PageFrame>
+      <FillToasts fills={myFills.fills} ready={myFills.lastFetchedAt !== null && myFills.error === null} />
       <MarketHeader
         oracle={market.oracle}
         mark={market.lastClear}
