@@ -61,3 +61,39 @@ export function fetchArenaWeek(week: number, viewer: string | null, signal: Abor
   if (viewer) query.set('viewer', viewer);
   return getJson<ArenaStandings>(`/api/arena/leaderboard?${query}`, signal);
 }
+
+export interface SeasonRow {
+  rank: number | null;
+  wallet: string;
+  portfolio: string;
+  status: 'ranked' | 'disqualified' | 'unavailable';
+  reason: 'opening-inventory' | 'opening-price' | 'takeover' | null;
+  arenaScore: number | null;
+  seasonPnl: number | null;
+  notional: number;
+  points: number;
+  streak: number;
+  streakMultiplier: number;
+}
+
+/** A viewer the season board does not rank: unranked wallets carry only a status. */
+export type SeasonViewer = SeasonRow | { wallet: string; rank: null; status: 'unranked' };
+
+export interface SeasonStandings {
+  scope: 'season';
+  phase: 'upcoming' | 'active' | 'closed';
+  scoring: 'official' | 'preview';
+  coverage: ArenaStandings['coverage'];
+  freshness: ArenaStandings['freshness'];
+  valuation: { price: number; blockTime: number; label: string } | null;
+  rows: (SeasonRow & { rank: number })[];
+  viewer: SeasonViewer | null;
+}
+
+export const hasSeasonRank = (viewer: SeasonViewer | null): viewer is SeasonRow & { rank: number } => viewer?.rank != null;
+
+export function fetchArenaSeasonStandings(viewer: string | null, signal: AbortSignal) {
+  const query = new URLSearchParams({ scope: 'season', limit: String(LEADER_LIMIT) });
+  if (viewer) query.set('viewer', viewer);
+  return getJson<SeasonStandings>(`/api/arena/leaderboard?${query}`, signal);
+}
