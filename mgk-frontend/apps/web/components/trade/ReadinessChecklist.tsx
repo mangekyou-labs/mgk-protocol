@@ -8,6 +8,7 @@ import { AccountActions } from '@/components/orderform/AccountActions';
 import { LowFeeBalance } from '@/components/common/LowFeeBalance';
 import { useReadiness } from '@/lib/hooks/useReadiness';
 import { friendlyRpcError } from '@/lib/polling';
+import { readinessStage } from '@/lib/readinessStage';
 
 /** Gates the order form: Connect → Deposit → Trade. Every blocked state shows one reason. */
 export function ReadinessChecklist({ portfolio, loading, error, children }: {
@@ -19,10 +20,9 @@ export function ReadinessChecklist({ portfolio, loading, error, children }: {
   const { connected } = useAutoConnect();
   const funding = useReadiness();
   const headingId = useId();
-  const hasCollateral = portfolio !== null && portfolio.equity > 0n;
-  const ready = connected && funding.walletLamports !== null && !funding.lowFeeBalance && hasCollateral && !error && !funding.signingBlockedReason;
-  if (ready) return <>{children}</>;
-  if (!connected) return (
+  const stage = readinessStage({ connected, funding, portfolio, error });
+  if (stage === 'trade') return <>{children}</>;
+  if (stage === 'connect') return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3 p-3 text-sm text-text-muted">
       <h2 id={headingId} className="text-text">Connect a wallet</h2>
       <WalletButton />

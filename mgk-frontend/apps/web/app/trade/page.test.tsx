@@ -84,6 +84,13 @@ describe('trade page by layout', () => {
     expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
   });
 
+  it.each([1440, 390])('links to the Arena entry guide at %i px', async (width) => {
+    setViewportWidth(width);
+    await mockUseWallet();
+    render(<TradePage />);
+    expect(screen.getByRole('link', { name: 'How to enter the Arena' })).toHaveAttribute('href', '/arena#how-to-enter');
+  });
+
   it('tablet shares one slot between chart and book with a toggle', async () => {
     setViewportWidth(1024);
     await mockUseWallet();
