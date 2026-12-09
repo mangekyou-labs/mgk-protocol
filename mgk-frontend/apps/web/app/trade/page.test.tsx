@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { Connection } from '@solana/web3.js';
@@ -80,7 +80,7 @@ describe('trade page by layout', () => {
     expect(screen.getByTestId('orderbook-section')).toBeVisible();
     expect(screen.getByTestId('orderform-section')).toBeVisible();
     expect(screen.getByRole('separator', { name: /resize/i })).toBeInTheDocument();
-    expect(screen.queryByRole('group', { name: 'Chart or book' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Chart, book or auction' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
   });
 
@@ -88,7 +88,7 @@ describe('trade page by layout', () => {
     setViewportWidth(1024);
     await mockUseWallet();
     render(<TradePage />);
-    const toggle = screen.getByRole('group', { name: 'Chart or book' });
+    const toggle = screen.getByRole('group', { name: 'Chart, book or auction' });
     expect(within(toggle).getByRole('button', { name: 'Chart' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -179,7 +179,7 @@ describe('app/trade page', () => {
 });
 
 
-it('shows each verified auction price on the normal trade route', async () => {
+it('desktop shows the auction as a header strip, with the full view behind an Auction tab', async () => {
   setViewportWidth(1440);
   await mockUseWallet();
   vi.stubGlobal('fetch', vi.fn(async (url: string) =>
@@ -189,10 +189,38 @@ it('shows each verified auction price on the normal trade route', async () => {
       askClearingPrice: '151000000', matchedAskQty: '45',
     } : {}))));
   render(<TradePage />);
+  const strip = within(screen.getByTestId('market-header')).getByTestId('auction-strip');
+  await waitFor(() => expect(strip).toHaveTextContent('Bid $149.00'));
+  expect(strip).toHaveTextContent('#7');
+  expect(strip).toHaveTextContent('Ask $151.00');
+  expect(strip).not.toHaveTextContent('$150.00');
+  expect(screen.queryByRole('region', { name: 'Batch auction' })).toBeNull();
+
+  const toggle = screen.getByRole('group', { name: 'Chart or auction' });
+  fireEvent.click(within(toggle).getByRole('button', { name: 'Auction' }));
   const arena = await screen.findByRole('region', { name: 'Batch auction' });
-  expect(await within(arena).findByText('$149.00')).toBeVisible();
+  expect(arena).toHaveAttribute('data-layout', 'expanded');
+  expect(within(arena).getByText('$149.00')).toBeVisible();
   expect(within(arena).getByText('$151.00')).toBeVisible();
-  expect(within(arena).queryByText('$150.00')).toBeNull();
+  // The chart stays mounted so TradingView does not reload.
+  expect(screen.getByTestId('chart-section')).toBeInTheDocument();
+  expect(screen.getByTestId('chart-section')).not.toBeVisible();
+
+  fireEvent.click(within(toggle).getByRole('button', { name: 'Chart' }));
+  expect(screen.getByTestId('chart-section')).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Batch auction' })).toBeNull();
+});
+
+it('tablet toggle offers Chart, Book and Auction', async () => {
+  setViewportWidth(1024);
+  await mockUseWallet();
+  render(<TradePage />);
+  const toggle = screen.getByRole('group', { name: 'Chart, book or auction' });
+  expect(within(toggle).getAllByRole('button').map((b) => b.textContent)).toEqual(['Chart', 'Book', 'Auction']);
+  expect(screen.queryByRole('region', { name: 'Batch auction' })).toBeNull();
+  fireEvent.click(within(toggle).getByRole('button', { name: 'Auction' }));
+  expect(screen.getByRole('region', { name: 'Batch auction' })).toBeVisible();
+  expect(screen.getByTestId('chart-section')).toBeInTheDocument();
 });
 
 it.each([

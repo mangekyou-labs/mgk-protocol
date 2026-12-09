@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties } from 'react';
+import type { CSSProperties } from 'react';
 import { state } from '@mgk/sdk';
 
 import { NumberDisplay } from '@/components/common/NumberDisplay';
+import { useAuctionClock } from '@/lib/hooks/useAuctionClock';
 import { hasAuctionResults, type AuctionResult, type LiveBatch } from '@/lib/hooks/useLiveAuction';
 import type { OrderBookStatus } from '@/lib/marketBar';
 import { formatAuctionPrice } from '@/lib/trade/auctionPrice';
-import { PHASE_LABEL, SLOT_MS } from '@/lib/trade/batchDisplay';
+import { PHASE_LABEL } from '@/lib/trade/batchDisplay';
 import styles from './LiveAuction.module.css';
 
 interface AuctionProps {
@@ -19,8 +20,6 @@ interface AuctionProps {
   asks: state.BookLevel[];
   ownPrices?: { bids: bigint[]; asks: bigint[] };
 }
-
-const { BatchStatus } = state;
 
 export function LiveAuction({
   current, previous, compact, bookStatus, bids, asks, ownPrices,
@@ -79,40 +78,11 @@ export function LiveAuction({
 }
 
 function AuctionClock({ batch, compact }: { batch: LiveBatch | null; compact: boolean }) {
-  const [now, setNow] = useState(() => Date.now());
-  const collecting = batch?.phase === BatchStatus.Collecting;
-  useEffect(() => {
-    if (!collecting) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, [collecting]);
-
-  let detail = 'Batch status unavailable';
-  let remaining: number | null = null;
-  if (batch && collecting) {
-    const { deadline, slot, ts, posts } = batch;
-    detail = 'Collection time unavailable';
-    if (deadline != null && slot != null && ts != null) {
-      const age = Math.max(0, now - ts);
-      const seconds = Math.ceil(((deadline - slot) * SLOT_MS - age) / 1000);
-      if (age > 75_000) detail = 'Batch update delayed';
-      else if (seconds <= 0) detail = posts === 0 ? 'Waiting for orders' : 'Waiting for keeper';
-      else remaining = seconds;
-    }
-  } else if (batch) {
-    switch (batch.phase) {
-      case BatchStatus.Clearing: detail = 'Matching orders'; break;
-      case BatchStatus.Cleared: detail = 'Awaiting settlement'; break;
-      case BatchStatus.Settled: detail = 'Settlement complete'; break;
-      case BatchStatus.Revealing: detail = 'Waiting for keeper'; break;
-    }
-  }
+  const { detail, remaining, progress } = useAuctionClock(batch);
 
   if (remaining == null) {
     return <p className="max-w-28 text-center text-xs text-text-muted">{detail}</p>;
   }
-  const windowSeconds = (batch?.windowSlots ?? 0) * SLOT_MS / 1000;
-  const progress = windowSeconds > 0 ? Math.min(1, remaining / windowSeconds) : 0;
   const minutes = Math.floor(remaining / 60);
   const seconds = String(remaining % 60).padStart(2, '0');
   return (
