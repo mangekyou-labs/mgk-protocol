@@ -12,7 +12,8 @@ test('trade renders the live auction and keeps its information on a reduced-moti
     json: { ...collection, ts: Date.now() },
   }));
 
-  await page.goto('/trade');
+  // The full view sits behind the Auction tab on desktop; the phone layout shows it compact.
+  await page.goto('/trade?view=auction');
   const auction = page.getByRole('region', { name: 'Batch auction' });
   const timer = auction.getByRole('timer');
   await expect(auction).toHaveAttribute('data-layout', 'expanded');

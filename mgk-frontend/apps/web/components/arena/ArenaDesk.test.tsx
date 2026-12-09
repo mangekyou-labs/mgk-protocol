@@ -8,6 +8,12 @@ import { ArenaDesk } from './ArenaDesk';
 const mocks = vi.hoisted(() => ({ publicKey: null as PublicKey | null }));
 vi.mock('@solana/wallet-adapter-react', () => ({ useWallet: () => ({ publicKey: mocks.publicKey }) }));
 
+// The guide reads the same RPC-backed readiness and portfolio hooks as the Trade ticket; mock only those boundaries.
+vi.mock('@/lib/hooks/useReadiness', () => ({
+  useReadiness: () => ({ walletLamports: null, lowFeeBalance: false, signingBlockedReason: null, error: null }),
+}));
+vi.mock('@/lib/stores/usePortfolioStore', () => ({ usePortfolioPolling: () => ({ data: null, loading: false, error: null }) }));
+
 const wallet = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
 const start = Date.parse('2026-12-07T00:00:00Z') / 1000;
 const season = { start, end: start + 3 * 604_800, weeks: 3, weeklyPot: 1_000_000, currentWeek: 1, defaultWeek: 1 };
@@ -229,4 +235,32 @@ it('links every standings row to the trader profile in both scopes', async () =>
   await screen.findByText('Season standings');
   const seasonLink = screen.getByRole('link', { name: new RegExp(seasonRow(1).wallet.slice(0, 4)) });
   expect(seasonLink).toHaveAttribute('href', `/arena/${seasonRow(1).wallet}`);
+});
+
+it('shows the entry guide, open with step 1 current, when no season is scheduled', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ season: null }) })));
+  render(<ArenaDesk />);
+  expect(await screen.findByText('No Arena season is scheduled yet.')).toBeInTheDocument();
+  const guide = screen.getByTestId('arena-guide');
+  expect(guide).toHaveAttribute('open');
+  expect(within(guide).getAllByRole('listitem')).toHaveLength(5);
+  expect(within(guide).getAllByRole('listitem')[0]).toHaveAttribute('data-step-state', 'current');
+});
+
+it('keeps the guide open for an unranked viewer and collapses it once ranked', async () => {
+  const stranger = wallet(99);
+  mocks.publicKey = stranger;
+  serve(() => standings({ wallet: stranger.toBase58(), rank: null }));
+  const first = render(<ArenaDesk />);
+  await screen.findByTestId('viewer-unranked');
+  expect(screen.getByTestId('arena-guide')).toHaveAttribute('open');
+  first.unmount();
+
+  const viewer = row(37, 12.5);
+  mocks.publicKey = new PublicKey(viewer.wallet);
+  serve(() => standings(viewer));
+  render(<ArenaDesk />);
+  await screen.findByTestId('viewer-row');
+  expect(screen.getByTestId('arena-guide')).not.toHaveAttribute('open');
+  expect(screen.getByText('How to enter the Arena')).toBeInTheDocument();
 });

@@ -22,6 +22,7 @@ import {
   shortWallet,
 } from '@/lib/arena';
 import { FAILURE_THRESHOLD, pollWhileVisible } from '@/lib/polling';
+import { ArenaGuide } from './ArenaGuide';
 
 const points = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -459,6 +460,7 @@ export function ArenaDesk() {
           </dl>
         )}
       </section>
+      <ArenaGuide ranked={hasWeeklyRank(standings?.viewer ?? null)} />
       {season && (
         <div role="tablist" aria-label="Standings scope" className="mb-3 flex gap-1">
           {(['week', 'season'] as const).map((value) => (

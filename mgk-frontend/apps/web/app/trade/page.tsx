@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import * as sdk from '@mgk/sdk';
@@ -41,11 +42,18 @@ import { useBookStore, useBookTopN } from '@/lib/stores/useBookStore';
 import { verifiedLimitFor } from '@/lib/submittedOrders';
 import { useMyFills } from '@/lib/stores/useMyFillsStore';
 import { useOrderFormStore } from '@/lib/stores/useOrderFormStore';
+import { ViewToggle } from '@/components/trade/ViewToggle';
 import { usePortfolioPolling } from '@/lib/stores/usePortfolioStore';
 
 const INSTRUMENT_ID = 0; // SOL-PERP only in v1
 const BOOK_INTERVAL_MS = 5000;
 const FILLS_INTERVAL_MS = 5000;
+
+/** `/trade?view=auction` (desktop and tablet only) opens on the Auction tab. */
+function initialView(): 'chart' | 'auction' {
+  if (typeof window === 'undefined') return 'chart';
+  return new URLSearchParams(window.location.search).get('view') === 'auction' ? 'auction' : 'chart';
+}
 
 /** Re-renders once a second so the book's lag stays current between reads. */
 function useNowMs(): number {
@@ -76,7 +84,8 @@ export default function TradePage() {
   const nowMs = useNowMs();
   const layout = useLayoutMode();
   const auction = useLiveAuction();
-  const [tabletView, setTabletView] = useState<'chart' | 'book'>('chart');
+  const [desktopView, setDesktopView] = useState<'chart' | 'auction'>(initialView);
+  const [tabletView, setTabletView] = useState<'chart' | 'book' | 'auction'>(initialView);
 
   // Clear stale in-flight state when the wallet disconnects or switches.
   useOrderFormWalletGuard();
@@ -181,6 +190,7 @@ export default function TradePage() {
       ownPrices={ownPrices}
     />
   );
+  const auctionContent = <div className="min-h-0 flex-1 overflow-y-auto">{auctionPanel}</div>;
   const chartPanel = (
     <PriceChart
       instrumentId={INSTRUMENT_ID}
@@ -236,6 +246,7 @@ export default function TradePage() {
         oracle={market.oracle}
         mark={market.lastClear}
         collectingBatchId={market.collectingBatchId}
+        auction={layout === 'desktop' || layout === 'tablet' ? auction : undefined}
       />
       {layout === null ? (
         // Until the viewport is known; see useLayoutMode.
@@ -283,24 +294,12 @@ export default function TradePage() {
           <div data-testid="trade-body" className="flex min-h-0 flex-1">
             {layout === 'tablet' ? (
               <div className="flex min-w-0 flex-1 flex-col border-r border-border">
-                {auctionPanel}
-                <div
-                  role="group"
-                  aria-label="Chart or book"
-                  className="flex shrink-0 gap-1 border-b border-border bg-surface-1 p-1"
-                >
-                  {(['chart', 'book'] as const).map((view) => (
-                    <button
-                      key={view}
-                      type="button"
-                      aria-pressed={tabletView === view}
-                      onClick={() => setTabletView(view)}
-                      className={`rounded px-3 py-1 text-xs ${tabletView === view ? 'bg-surface-3 text-text' : 'text-text-muted hover:text-text'}`}
-                    >
-                      {view === 'chart' ? 'Chart' : 'Book'}
-                    </button>
-                  ))}
-                </div>
+                <ViewToggle
+                  label="Chart, book or auction"
+                  views={['chart', 'book', 'auction'] as const}
+                  value={tabletView}
+                  onChange={setTabletView}
+                />
                 {/* Both stay mounted so switching never reloads the chart. */}
                 <div
                   data-testid="chart-section"
@@ -316,15 +315,28 @@ export default function TradePage() {
                 >
                   {orderBook}
                 </div>
+                {tabletView === 'auction' && auctionContent}
               </div>
             ) : (
               <>
                 <div
-                  data-testid="chart-section"
                   className="flex min-w-0 flex-1 flex-col border-r border-border"
                 >
-                  {auctionPanel}
-                  {chartPanel}
+                  <ViewToggle
+                    label="Chart or auction"
+                    views={['chart', 'auction'] as const}
+                    value={desktopView}
+                    onChange={setDesktopView}
+                  />
+                  {/* The chart stays mounted so switching never reloads it. */}
+                  <div
+                    data-testid="chart-section"
+                    hidden={desktopView !== 'chart'}
+                    className="min-h-0 flex-1 flex-col [&:not([hidden])]:flex"
+                  >
+                    {chartPanel}
+                  </div>
+                  {desktopView === 'auction' && auctionContent}
                 </div>
                 <div
                   data-testid="orderbook-section"
@@ -346,6 +358,9 @@ export default function TradePage() {
       )}
       <StatusBar status={systemStatus}>
         <SystemStatus status={systemStatus} />
+        <Link href="/arena#how-to-enter" className="rounded px-1 text-text-muted hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent">
+          How to enter the Arena
+        </Link>
         <DemoNotice />
       </StatusBar>
     </PageFrame>
