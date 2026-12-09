@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from 'react';
 
-import { useAuctionClock } from '@/lib/hooks/useAuctionClock';
+import { formatCountdown, useAuctionClock } from '@/lib/hooks/useAuctionClock';
 import { hasAuctionResults, type AuctionResult, type LiveBatch } from '@/lib/hooks/useLiveAuction';
 import { formatAuctionPrice } from '@/lib/trade/auctionPrice';
 import styles from './LiveAuction.module.css';
@@ -20,11 +20,11 @@ export function AuctionStrip({ current, previous }: AuctionStripProps) {
   return (
     <div
       data-testid="auction-strip"
-      className="flex items-center gap-2 whitespace-nowrap text-xs text-text-muted"
+      className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-text-muted"
     >
       {current ? (
         <>
-          <span className="font-mono tabular-nums text-text">#{current.id.toString()}</span>
+          <span className="shrink-0 font-mono tabular-nums text-text">#{current.id.toString()}</span>
           {remaining != null ? (
             <span
               role="timer"
@@ -33,7 +33,7 @@ export function AuctionStrip({ current, previous }: AuctionStripProps) {
               className={`${styles.ring} grid size-6 shrink-0 place-items-center rounded-full p-[2px]`}
             >
               <span className="grid size-full place-items-center rounded-full bg-surface-1 font-mono text-[9px] tabular-nums text-text">
-                {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}
+                {formatCountdown(remaining)}
               </span>
             </span>
           ) : (
@@ -44,7 +44,7 @@ export function AuctionStrip({ current, previous }: AuctionStripProps) {
         <span role="status">Awaiting batch state</span>
       )}
       {results && (
-        <span className="font-mono tabular-nums">
+        <span className="hidden font-mono tabular-nums lg:inline">
           Bid <Price result={results.bid} /> · Ask <Price result={results.ask} />
         </span>
       )}

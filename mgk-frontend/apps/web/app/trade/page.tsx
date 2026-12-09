@@ -42,12 +42,18 @@ import { useBookStore, useBookTopN } from '@/lib/stores/useBookStore';
 import { verifiedLimitFor } from '@/lib/submittedOrders';
 import { useMyFills } from '@/lib/stores/useMyFillsStore';
 import { useOrderFormStore } from '@/lib/stores/useOrderFormStore';
+import { ViewToggle } from '@/components/trade/ViewToggle';
 import { usePortfolioPolling } from '@/lib/stores/usePortfolioStore';
 
 const INSTRUMENT_ID = 0; // SOL-PERP only in v1
 const BOOK_INTERVAL_MS = 5000;
 const FILLS_INTERVAL_MS = 5000;
-const VIEW_LABEL = { chart: 'Chart', book: 'Book', auction: 'Auction' } as const;
+
+/** `/trade?view=auction` (desktop and tablet only) opens on the Auction tab. */
+function initialView(): 'chart' | 'auction' {
+  if (typeof window === 'undefined') return 'chart';
+  return new URLSearchParams(window.location.search).get('view') === 'auction' ? 'auction' : 'chart';
+}
 
 /** Re-renders once a second so the book's lag stays current between reads. */
 function useNowMs(): number {
@@ -78,8 +84,8 @@ export default function TradePage() {
   const nowMs = useNowMs();
   const layout = useLayoutMode();
   const auction = useLiveAuction();
-  const [desktopView, setDesktopView] = useState<'chart' | 'auction'>('chart');
-  const [tabletView, setTabletView] = useState<'chart' | 'book' | 'auction'>('chart');
+  const [desktopView, setDesktopView] = useState<'chart' | 'auction'>(initialView);
+  const [tabletView, setTabletView] = useState<'chart' | 'book' | 'auction'>(initialView);
 
   // Clear stale in-flight state when the wallet disconnects or switches.
   useOrderFormWalletGuard();
@@ -184,7 +190,7 @@ export default function TradePage() {
       ownPrices={ownPrices}
     />
   );
-  const auctionTab = <div className="min-h-0 flex-1 overflow-y-auto">{auctionPanel}</div>;
+  const auctionContent = <div className="min-h-0 flex-1 overflow-y-auto">{auctionPanel}</div>;
   const chartPanel = (
     <PriceChart
       instrumentId={INSTRUMENT_ID}
@@ -288,23 +294,12 @@ export default function TradePage() {
           <div data-testid="trade-body" className="flex min-h-0 flex-1">
             {layout === 'tablet' ? (
               <div className="flex min-w-0 flex-1 flex-col border-r border-border">
-                <div
-                  role="group"
-                  aria-label="Chart, book or auction"
-                  className="flex shrink-0 gap-1 border-b border-border bg-surface-1 p-1"
-                >
-                  {(['chart', 'book', 'auction'] as const).map((view) => (
-                    <button
-                      key={view}
-                      type="button"
-                      aria-pressed={tabletView === view}
-                      onClick={() => setTabletView(view)}
-                      className={`rounded px-3 py-1 text-xs ${tabletView === view ? 'bg-surface-3 text-text' : 'text-text-muted hover:text-text'}`}
-                    >
-                      {VIEW_LABEL[view]}
-                    </button>
-                  ))}
-                </div>
+                <ViewToggle
+                  label="Chart, book or auction"
+                  views={['chart', 'book', 'auction'] as const}
+                  value={tabletView}
+                  onChange={setTabletView}
+                />
                 {/* Both stay mounted so switching never reloads the chart. */}
                 <div
                   data-testid="chart-section"
@@ -320,30 +315,19 @@ export default function TradePage() {
                 >
                   {orderBook}
                 </div>
-                {tabletView === 'auction' && auctionTab}
+                {tabletView === 'auction' && auctionContent}
               </div>
             ) : (
               <>
                 <div
                   className="flex min-w-0 flex-1 flex-col border-r border-border"
                 >
-                  <div
-                    role="group"
-                    aria-label="Chart or auction"
-                    className="flex shrink-0 gap-1 border-b border-border bg-surface-1 p-1"
-                  >
-                    {(['chart', 'auction'] as const).map((view) => (
-                      <button
-                        key={view}
-                        type="button"
-                        aria-pressed={desktopView === view}
-                        onClick={() => setDesktopView(view)}
-                        className={`rounded px-3 py-1 text-xs ${desktopView === view ? 'bg-surface-3 text-text' : 'text-text-muted hover:text-text'}`}
-                      >
-                        {VIEW_LABEL[view]}
-                      </button>
-                    ))}
-                  </div>
+                  <ViewToggle
+                    label="Chart or auction"
+                    views={['chart', 'auction'] as const}
+                    value={desktopView}
+                    onChange={setDesktopView}
+                  />
                   {/* The chart stays mounted so switching never reloads it. */}
                   <div
                     data-testid="chart-section"
@@ -352,7 +336,7 @@ export default function TradePage() {
                   >
                     {chartPanel}
                   </div>
-                  {desktopView === 'auction' && auctionTab}
+                  {desktopView === 'auction' && auctionContent}
                 </div>
                 <div
                   data-testid="orderbook-section"

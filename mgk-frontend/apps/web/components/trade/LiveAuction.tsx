@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 import { state } from '@mgk/sdk';
 
 import { NumberDisplay } from '@/components/common/NumberDisplay';
-import { useAuctionClock } from '@/lib/hooks/useAuctionClock';
+import { formatCountdown, useAuctionClock } from '@/lib/hooks/useAuctionClock';
 import { hasAuctionResults, type AuctionResult, type LiveBatch } from '@/lib/hooks/useLiveAuction';
 import type { OrderBookStatus } from '@/lib/marketBar';
 import { formatAuctionPrice } from '@/lib/trade/auctionPrice';
@@ -83,8 +83,6 @@ function AuctionClock({ batch, compact }: { batch: LiveBatch | null; compact: bo
   if (remaining == null) {
     return <p className="max-w-28 text-center text-xs text-text-muted">{detail}</p>;
   }
-  const minutes = Math.floor(remaining / 60);
-  const seconds = String(remaining % 60).padStart(2, '0');
   return (
     <div className="grid justify-items-center gap-1">
       <div
@@ -94,7 +92,7 @@ function AuctionClock({ batch, compact }: { batch: LiveBatch | null; compact: bo
         className={`${styles.ring} grid place-items-center rounded-full p-1 ${compact ? 'size-14' : 'size-20'}`}
       >
         <span className={`grid size-full place-items-center rounded-full bg-surface-1 font-mono tabular-nums text-text ${compact ? 'text-xs' : 'text-base'}`}>
-          {minutes}:{seconds}
+          {formatCountdown(remaining)}
         </span>
       </div>
       <span className="text-center text-[11px] text-text-muted">Collection ends</span>

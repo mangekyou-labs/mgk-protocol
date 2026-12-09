@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import type * as sdk from '@mgk/sdk';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -45,7 +45,7 @@ it('marks steps 1-2 done and step 3 current for a connected wallet with collater
   mocks.portfolio = { equity: 100_000_000n };
   render(<ArenaGuide ranked={false} />);
   expect(steps().map(state)).toEqual(['done', 'done', 'current', 'upcoming', 'upcoming']);
-  expect(within(steps()[2]!).getByRole('link', { name: /live auction/i })).toHaveAttribute('href', '/trade');
+  expect(within(steps()[2]!).getByRole('link', { name: /live auction/i })).toHaveAttribute('href', '/trade?view=auction');
 });
 
 it('keeps step 2 current when the wallet is blocked, as the trade ticket does', () => {
@@ -63,7 +63,8 @@ it('shows only the existing external fee-SOL faucet link, and no in-app funding'
   const links = screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('http'));
   expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://faucet.solana.com/']);
   expect(screen.getByText(/Not enough SOL for network fees/)).toBeInTheDocument();
-  expect(screen.queryByText(/airdrop/i)).toBeNull();
+  // The only mention is the step 5 disclaimer.
+  expect(screen.queryAllByText(/airdrop/i).map((el) => el.textContent)).toEqual([expect.stringContaining('never a token, airdrop or claim')]);
   expect(screen.queryByRole('button', { name: /fund|airdrop|faucet/i })).toBeNull();
 });
 
@@ -76,9 +77,26 @@ it('states the scoring rules in glossary terms and promises no token', () => {
   expect(text).toMatch(/arena score/i);
   expect(text).toMatch(/season PnL/);
   expect(text).toMatch(/liquidation keeps your weekly points/i);
-  expect(text).toMatch(/never a token/i);
-  expect(text).not.toMatch(/claim/i);
-  expect(text).not.toMatch(/airdrop/i);
+  expect(text).toMatch(/devnet-only/i);
+  expect(text).toMatch(/never a token, airdrop or claim/i);
+  expect(text).not.toMatch(/mainnet|redeem|convert/i);
+});
+
+it('opens a collapsed guide when the page is opened at #how-to-enter, and on a later hash change', () => {
+  window.history.replaceState(null, '', '/arena#how-to-enter');
+  const { unmount } = render(<ArenaGuide ranked />);
+  expect(screen.getByTestId('arena-guide')).toHaveAttribute('open');
+  unmount();
+
+  window.history.replaceState(null, '', '/arena');
+  render(<ArenaGuide ranked />);
+  expect(screen.getByTestId('arena-guide')).not.toHaveAttribute('open');
+  act(() => {
+    window.location.hash = '#how-to-enter';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  });
+  expect(screen.getByTestId('arena-guide')).toHaveAttribute('open');
+  window.history.replaceState(null, '', '/');
 });
 
 it('is open for an unranked viewer and collapsed to a "How to enter" summary once ranked', () => {

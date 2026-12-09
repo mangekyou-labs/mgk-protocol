@@ -258,3 +258,26 @@ it.each([
   expect(arena.queryByText('$151.00')).toBeNull();
   expect(arena.queryByText('$150.00')).toBeNull();
 });
+
+it.each([[1440, 'Chart or auction'], [1024, 'Chart, book or auction']])(
+  '?view=auction opens the Auction tab at %s px',
+  async (width, group) => {
+    window.history.replaceState(null, '', '/trade?view=auction');
+    setViewportWidth(width);
+    await mockUseWallet();
+    render(<TradePage />);
+    expect(within(screen.getByRole('group', { name: group })).getByRole('button', { name: 'Auction' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByRole('region', { name: 'Batch auction' })).toBeVisible();
+    window.history.replaceState(null, '', '/');
+  },
+);
+
+it('phone ignores ?view=auction', async () => {
+  window.history.replaceState(null, '', '/trade?view=auction');
+  setViewportWidth(390);
+  await mockUseWallet();
+  render(<TradePage />);
+  expect(screen.queryByRole('group', { name: 'Chart or auction' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Chart, book or auction' })).toBeNull();
+  window.history.replaceState(null, '', '/');
+});

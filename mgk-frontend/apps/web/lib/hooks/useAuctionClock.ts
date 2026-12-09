@@ -17,6 +17,11 @@ export interface AuctionClock {
   progress: number;
 }
 
+/** Seconds as m:ss, e.g. 100 -> "1:40". */
+export function formatCountdown(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 /** Estimated countdown to the collection deadline, shared by the auction panel and header strip. */
 export function useAuctionClock(batch: LiveBatch | null): AuctionClock {
   const [now, setNow] = useState(() => Date.now());

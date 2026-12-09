@@ -59,4 +59,16 @@ describe('AuctionStrip', () => {
     render(<AuctionStrip current={null} previous={null} />);
     expect(screen.getByTestId('auction-strip')).toHaveTextContent('Awaiting batch state');
   });
+
+  it('shrinks on narrow headers: single line, clearing prices hidden below lg, batch and ring kept', () => {
+    render(<AuctionStrip current={batch()} previous={settled} />);
+    const strip = screen.getByTestId('auction-strip');
+    const classes = strip.className.split(/\s+/);
+    expect(classes).toContain('min-w-0');
+    expect(classes).toContain('whitespace-nowrap');
+    expect(classes).not.toContain('flex-wrap');
+    const prices = screen.getByText(/Bid/).closest('span') as HTMLElement;
+    expect(prices.className.split(/\s+/)).toEqual(expect.arrayContaining(['hidden', 'lg:inline']));
+    expect(screen.getByRole('timer').className).toContain('shrink-0');
+  });
 });
