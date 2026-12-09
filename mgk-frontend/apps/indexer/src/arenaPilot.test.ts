@@ -202,6 +202,21 @@ it('does not link a fill to a lookalike placement with identical terms in anothe
   });
 });
 
+it('links a fill whose order was placed after the trader last polled their fills', async () => {
+  const s = scenario();
+  s.create();
+  s.place(start + 5, A!); // 0
+  s.settle(start + 100, [A!, 0, 10n]);
+  await withPilot(s, start + 1 * DAY, async ({ fills, replay }) => {
+    expect(await fills(A!)).toHaveLength(1);
+    const [later] = s.place(start + 200, A!); // 1
+    s.settle(start + 300, [A!, 1, 5n]);
+    await replay();
+    const fill = (await fills(A!)).find(f => f.order_id === '1');
+    expect(fill.placement).toMatchObject({ status: 'verified', signature: later, order_id: '1' });
+  });
+});
+
 it('replaying the same invocations changes nothing', async () => {
   const s = scenario();
   s.create();
