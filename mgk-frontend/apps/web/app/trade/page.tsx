@@ -47,6 +47,7 @@ import { usePortfolioPolling } from '@/lib/stores/usePortfolioStore';
 const INSTRUMENT_ID = 0; // SOL-PERP only in v1
 const BOOK_INTERVAL_MS = 5000;
 const FILLS_INTERVAL_MS = 5000;
+const VIEW_LABEL = { chart: 'Chart', book: 'Book', auction: 'Auction' } as const;
 
 /** Re-renders once a second so the book's lag stays current between reads. */
 function useNowMs(): number {
@@ -77,7 +78,8 @@ export default function TradePage() {
   const nowMs = useNowMs();
   const layout = useLayoutMode();
   const auction = useLiveAuction();
-  const [tabletView, setTabletView] = useState<'chart' | 'book'>('chart');
+  const [desktopView, setDesktopView] = useState<'chart' | 'auction'>('chart');
+  const [tabletView, setTabletView] = useState<'chart' | 'book' | 'auction'>('chart');
 
   // Clear stale in-flight state when the wallet disconnects or switches.
   useOrderFormWalletGuard();
@@ -182,6 +184,7 @@ export default function TradePage() {
       ownPrices={ownPrices}
     />
   );
+  const auctionTab = <div className="min-h-0 flex-1 overflow-y-auto">{auctionPanel}</div>;
   const chartPanel = (
     <PriceChart
       instrumentId={INSTRUMENT_ID}
@@ -237,6 +240,7 @@ export default function TradePage() {
         oracle={market.oracle}
         mark={market.lastClear}
         collectingBatchId={market.collectingBatchId}
+        auction={layout === 'desktop' || layout === 'tablet' ? auction : undefined}
       />
       {layout === null ? (
         // Until the viewport is known; see useLayoutMode.
@@ -284,13 +288,12 @@ export default function TradePage() {
           <div data-testid="trade-body" className="flex min-h-0 flex-1">
             {layout === 'tablet' ? (
               <div className="flex min-w-0 flex-1 flex-col border-r border-border">
-                {auctionPanel}
                 <div
                   role="group"
-                  aria-label="Chart or book"
+                  aria-label="Chart, book or auction"
                   className="flex shrink-0 gap-1 border-b border-border bg-surface-1 p-1"
                 >
-                  {(['chart', 'book'] as const).map((view) => (
+                  {(['chart', 'book', 'auction'] as const).map((view) => (
                     <button
                       key={view}
                       type="button"
@@ -298,7 +301,7 @@ export default function TradePage() {
                       onClick={() => setTabletView(view)}
                       className={`rounded px-3 py-1 text-xs ${tabletView === view ? 'bg-surface-3 text-text' : 'text-text-muted hover:text-text'}`}
                     >
-                      {view === 'chart' ? 'Chart' : 'Book'}
+                      {VIEW_LABEL[view]}
                     </button>
                   ))}
                 </div>
@@ -317,15 +320,39 @@ export default function TradePage() {
                 >
                   {orderBook}
                 </div>
+                {tabletView === 'auction' && auctionTab}
               </div>
             ) : (
               <>
                 <div
-                  data-testid="chart-section"
                   className="flex min-w-0 flex-1 flex-col border-r border-border"
                 >
-                  {auctionPanel}
-                  {chartPanel}
+                  <div
+                    role="group"
+                    aria-label="Chart or auction"
+                    className="flex shrink-0 gap-1 border-b border-border bg-surface-1 p-1"
+                  >
+                    {(['chart', 'auction'] as const).map((view) => (
+                      <button
+                        key={view}
+                        type="button"
+                        aria-pressed={desktopView === view}
+                        onClick={() => setDesktopView(view)}
+                        className={`rounded px-3 py-1 text-xs ${desktopView === view ? 'bg-surface-3 text-text' : 'text-text-muted hover:text-text'}`}
+                      >
+                        {VIEW_LABEL[view]}
+                      </button>
+                    ))}
+                  </div>
+                  {/* The chart stays mounted so switching never reloads it. */}
+                  <div
+                    data-testid="chart-section"
+                    hidden={desktopView !== 'chart'}
+                    className="min-h-0 flex-1 flex-col [&:not([hidden])]:flex"
+                  >
+                    {chartPanel}
+                  </div>
+                  {desktopView === 'auction' && auctionTab}
                 </div>
                 <div
                   data-testid="orderbook-section"

@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import type { LiveBatch } from '@/lib/hooks/useLiveAuction';
 import { MarketHeader } from './MarketHeader';
 
 const usd = (dollars: number) => BigInt(Math.round(dollars * 1_000_000));
@@ -88,5 +89,19 @@ describe('<MarketHeader />', () => {
     );
     expect(screen.queryByText(/24h/i)).toBeNull();
     expect(screen.queryByTestId('stat-oi')).toBeNull();
+  });
+
+  it('shows the auction strip only when given auction state', () => {
+    const oracle = { state: 'unavailable', price: null, ageSeconds: null } as const;
+    const current: LiveBatch = {
+      id: 9n, phase: 0, slot: 1000, ts: Date.now(), deadline: 1250,
+      windowSlots: 250, posts: 1, bid: null, ask: null,
+    };
+    const { rerender } = render(<MarketHeader oracle={oracle} mark={null} collectingBatchId={null} />);
+    expect(screen.queryByTestId('auction-strip')).toBeNull();
+    rerender(
+      <MarketHeader oracle={oracle} mark={null} collectingBatchId={null} auction={{ current, previous: null }} />,
+    );
+    expect(screen.getByTestId('market-header')).toContainElement(screen.getByTestId('auction-strip'));
   });
 });
