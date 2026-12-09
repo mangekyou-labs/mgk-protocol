@@ -6,7 +6,9 @@
  * unknown; unknown renders as "--" or "unavailable", never as 0.
  */
 
+import type { LiveBatch } from '@/lib/hooks/useLiveAuction';
 import type { ClearPrice, OracleReading } from '@/lib/marketBar';
+import { AuctionStrip } from './AuctionStrip';
 
 export interface MarketHeaderProps {
   oracle: OracleReading;
@@ -14,12 +16,14 @@ export interface MarketHeaderProps {
   mark: ClearPrice | null;
   /** Batch currently collecting orders. null = unknown. */
   collectingBatchId: bigint | null;
+  /** Live auction state for the compact strip. Omit to hide it (phone shows the full panel). */
+  auction?: { current: LiveBatch | null; previous: LiveBatch | null };
 }
 
 /** Fixed width, tabular digits, no animation: the header must not shift as batch ids roll over. */
 const BATCH_ID_CLASS = 'inline-block min-w-[7ch] tabular-nums';
 
-export function MarketHeader({ oracle, mark, collectingBatchId }: MarketHeaderProps) {
+export function MarketHeader({ oracle, mark, collectingBatchId, auction }: MarketHeaderProps) {
   return (
     <div
       data-testid="market-header"
@@ -72,6 +76,13 @@ export function MarketHeader({ oracle, mark, collectingBatchId }: MarketHeaderPr
       <Stat testId="stat-funding" label="Funding">
         <span className="text-text-muted">off</span>
       </Stat>
+
+      {auction && (
+        <>
+          <span className="hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+          <AuctionStrip current={auction.current} previous={auction.previous} />
+        </>
+      )}
     </div>
   );
 }
