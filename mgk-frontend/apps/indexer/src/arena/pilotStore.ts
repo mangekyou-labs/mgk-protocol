@@ -43,6 +43,10 @@ export function createPilotStore(db: Database) {
     SELECT signature, position, kind, slot, block_time AS blockTime, market, book, wallet, portfolio,
       acceptance_index AS acceptanceIndex FROM arena_pilot_events ORDER BY seq
   `);
+  const eventsAfter = db.prepare(`
+    SELECT seq, signature, position, kind, slot, block_time AS blockTime, market, book, wallet, portfolio,
+      acceptance_index AS acceptanceIndex FROM arena_pilot_events WHERE seq > ? ORDER BY seq
+  `);
   const observed = db.prepare('SELECT observed_through_time AS t FROM arena_pilot_progress WHERE id = 1');
   return {
     record(batch: PilotBookEvent[], observedThroughTime: number | null) {
@@ -50,6 +54,8 @@ export function createPilotStore(db: Database) {
       if (observedThroughTime !== null) progress.run(observedThroughTime);
     },
     events: () => events.all() as PilotBookEvent[],
+    /** Events recorded after `seq`, for readers that follow the log incrementally. */
+    eventsAfter: (seq: number) => eventsAfter.all(seq) as (PilotBookEvent & { seq: number })[],
     observedThroughTime: () => (observed.get() as { t: number } | undefined)?.t ?? null,
   };
 }

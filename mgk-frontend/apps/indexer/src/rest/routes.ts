@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import type { Store } from '../store.js';
 import { Connection, PublicKey } from '@solana/web3.js';
 import * as sdk from '@mgk/sdk';
-import { buildPilotLinkage, toPlacement } from '../arena/pilotLinkage.js';
+import bs58 from 'bs58';
+import { createPlacementIndex, toPlacement } from '../arena/pilotLinkage.js';
 import { batchAuctionFields, type BatchReading } from '../decoder.js';
 
 export async function marketsRoutes(app: FastifyInstance, store: Store): Promise<void> {
@@ -369,6 +370,7 @@ export async function userFillsRoutes(
   cfg: UserFillsRouteConfig = {},
 ): Promise<void> {
   const slotMs = cfg.slotMsEstimate ?? SLOT_MS_ESTIMATE;
+  const placements = createPlacementIndex(store);
 
   app.get<{ Params: { pubkey: string }; Querystring: { limit?: string; instrumentId?: string } }>(
     '/api/users/:pubkey/fills',
@@ -386,14 +388,14 @@ export async function userFillsRoutes(
 
       const sql = instrumentId !== null
         ? `SELECT slot, batch_id, fill_index, order_id, instrument_id, taker_side, price, qty,
-                  taker_pubkey, maker_pubkey, tx_signature, is_maker
+                  taker_pubkey, maker_pubkey, tx_signature, is_maker, block_time
              FROM fills
              WHERE (taker_pubkey = ? OR maker_pubkey = ?)
                AND instrument_id = ?
              ORDER BY slot DESC
              LIMIT ?`
         : `SELECT slot, batch_id, fill_index, order_id, instrument_id, taker_side, price, qty,
-                  taker_pubkey, maker_pubkey, tx_signature, is_maker
+                  taker_pubkey, maker_pubkey, tx_signature, is_maker, block_time
              FROM fills
              WHERE (taker_pubkey = ? OR maker_pubkey = ?)
              ORDER BY slot DESC
@@ -405,8 +407,9 @@ export async function userFillsRoutes(
 
       const rows = store.db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
 
-      // Placement linkage is exposed only for the exact (order ID, participant) join.
-      const linkage = new Map(buildPilotLinkage(store).fills.map(f => [`${f.signature}:${f.batchId}:${f.fillIndex}`, f.placement]));
+      // Placement linkage is exposed only for the exact (order ID, participant) join,
+      // and only for fills whose order ID and block time were recovered.
+      placements.sync();
       const takerKey = Buffer.from(userPubkey);
       const makerKey = Buffer.from(userPubkey);
       const fills = rows.map((r) => {
@@ -430,7 +433,9 @@ export async function userFillsRoutes(
           tx_signature: txSig.toString('base64'),
           ts_estimate: (r.slot as number) * slotMs,
           order_id: r.order_id as string | null,
-          placement: toPlacement(linkage.get(`${txSig.toString('utf8')}:${r.batch_id}:${r.fill_index}`)),
+          placement: toPlacement(r.order_id != null && r.block_time != null
+            ? placements.placementFor(r.order_id as string, bs58.encode(takerBuf))
+            : null),
         };
       });
 
