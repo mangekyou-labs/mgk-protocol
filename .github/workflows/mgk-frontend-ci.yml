@@ -51,7 +51,7 @@ jobs:
       - name: Install Chromium and system dependencies
         run: pnpm -F web exec playwright install --with-deps chromium
       - name: Run E2E tests
-        run: pnpm -F web e2e --project=chromium
+        run: pnpm -F web e2e --project=chromium --project=mobile-chromium
         env:
           NEXT_PUBLIC_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
       - uses: actions/upload-artifact@v4

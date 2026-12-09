@@ -208,3 +208,8 @@ export function readU128(view: DataView, offset: number): bigint {
   const hi = view.getBigUint64(offset + 8, true);
   return (hi << 64n) + lo;
 }
+
+/** Matcher cap on live resting orders: `MAX_SETTLEMENT_ORDERS` in programs/common/src/matcher.rs. */
+export const MAX_LIVE_RESTING_ORDERS = 12;
+/** `order_id` the matcher writes into a cleared slot (`u64::MAX`, programs/perps-matcher/src/instructions.rs). */
+export const TOMBSTONE_ORDER_ID = 2n ** 64n - 1n;

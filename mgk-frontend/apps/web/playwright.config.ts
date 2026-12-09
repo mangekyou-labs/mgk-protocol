@@ -1,9 +1,12 @@
 import { defineConfig, devices } from '@playwright/test';
 
+/** Desktop projects skip the phone-only spec. */
+const DESKTOP_IGNORE = 'mobile-trade.spec.ts';
+
 export default defineConfig({
   testDir: './e2e',
   // Deterministic live-shell smoke coverage; signing suites use separate configs.
-  testMatch: 'live-shell.spec.ts',
+  testMatch: ['live-shell.spec.ts', 'mobile-trade.spec.ts'],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -17,15 +20,30 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: DESKTOP_IGNORE,
       use: { ...devices['Desktop Chrome'] },
     },
     {
       name: 'firefox',
+      testIgnore: DESKTOP_IGNORE,
       use: { ...devices['Desktop Firefox'] },
     },
     {
       name: 'webkit',
+      testIgnore: DESKTOP_IGNORE,
       use: { ...devices['Desktop Safari'] },
+    },
+    {
+      // 390x844 phone; the trade page switches to its phone layout here.
+      name: 'mobile-chromium',
+      testMatch: 'mobile-trade.spec.ts',
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        deviceScaleFactor: 3,
+      },
     },
   ],
   webServer: {

@@ -8,6 +8,8 @@ export {
   MAX_LEVELS,
   MAX_RESTING_ORDERS,
   RESTING_ORDER_SIZE,
+  MAX_LIVE_RESTING_ORDERS,
+  TOMBSTONE_ORDER_ID,
   RESTING_ORDERS_OFFSET,
   REGISTRY_SIZE,
   BatchStatus,
@@ -37,7 +39,7 @@ export {
 export type { DfbaClearResult } from './batch.js';
 export { decodeCommitment, decodeRevealedOrder } from './commitment.js';
 export { decodePortfolio, decodePosition } from './portfolio.js';
-export { decodeBookHeader, decodeRestingOrder, decodeRestingOrders } from './book.js';
+export { decodeBookHeader, decodeRestingCount, decodeRestingOrder, decodeRestingOrders } from './book.js';
 export { decodeRegistry } from './registry.js';
 export { INSTRUMENT_ORACLE_OFFSET, readInstrumentOracle, decodeInstrument } from './instrument.js';
 

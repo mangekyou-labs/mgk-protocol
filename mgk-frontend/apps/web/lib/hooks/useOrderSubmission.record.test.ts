@@ -8,11 +8,14 @@ const registry = Keypair.generate().publicKey;
 const confirmSignature = vi.hoisted(() => vi.fn());
 const safeSend = vi.hoisted(() => vi.fn());
 const record = vi.hoisted(() => vi.fn());
+// Book bytes the RPC mock serves: the initial read, then the re-read inside the builder.
+const book = vi.hoisted(() => ({ initial: new Uint8Array() as Uint8Array, atBuild: new Uint8Array() as Uint8Array }));
 
 vi.mock('@solana/wallet-adapter-react', () => ({
   useWallet: () => ({ publicKey: wallet, sendTransaction: vi.fn() }),
   useConnection: () => ({ connection: {
-    getMultipleAccountsInfo: async () => [{ data: new Uint8Array() }, { data: new Uint8Array() }, { data: new Uint8Array() }, { data: new Uint8Array() }],
+    getMultipleAccountsInfo: async () => [{ data: new Uint8Array() }, { data: new Uint8Array() }, { data: book.initial }, { data: new Uint8Array() }],
+    getAccountInfo: async () => ({ data: book.atBuild }),
   } }),
 }));
 vi.mock('@/lib/hooks/useSafeTransaction', () => ({ useSafeTransaction: () => safeSend }));
@@ -27,11 +30,16 @@ vi.mock('@mgk/sdk', async importOriginal => {
   return { ...actual, confirmSignature, state: { ...actual.state, readInstrumentOracle: () => new PublicKey(new Uint8Array(32).fill(9)) } };
 });
 
+import { encodeBook } from '@/lib/testing/encodeBook';
 import { usePostOrder } from './useOrderSubmission';
 
 const params = { instrumentId: 0, side: 'buy' as const, price: 151_000_000n, qty: 1_000_000n, reduceOnly: false };
 
+const fullBook = () => encodeBook(Array.from({ length: 12 }, () => ({})));
+
 beforeEach(() => {
+  book.initial = encodeBook([]);
+  book.atBuild = encodeBook([]);
   record.mockReset();
   confirmSignature.mockReset();
   // The builder runs as the wallet flow would, then the signature comes back.
@@ -54,6 +62,22 @@ describe('usePostOrder limit recording', () => {
     confirmSignature.mockRejectedValue(new Error('expired'));
     const { result } = renderHook(() => usePostOrder());
     await expect(result.current.post(params)).rejects.toThrow();
+    expect(record).not.toHaveBeenCalled();
+  });
+});
+
+describe('usePostOrder book capacity', () => {
+  it('names a full book before waiting for the window', async () => {
+    book.initial = fullBook();
+    const { result } = renderHook(() => usePostOrder());
+    await expect(result.current.post(params)).rejects.toThrow('The order book is full right now. Try again shortly.');
+    expect(safeSend).not.toHaveBeenCalled();
+  });
+
+  it('names a book that filled while waiting for the window, before the wallet prompt', async () => {
+    book.atBuild = fullBook();
+    const { result } = renderHook(() => usePostOrder());
+    await expect(result.current.post(params)).rejects.toThrow('The order book is full right now. Try again shortly.');
     expect(record).not.toHaveBeenCalled();
   });
 });

@@ -729,6 +729,17 @@ mod tests {
     use crate::state::queue::PartitionedOrders;
     use pinocchio::pubkey::Pubkey;
 
+    /// The web client reads `resting_count` at this offset (`decodeRestingCount` in @mgk/sdk).
+    #[test]
+    fn resting_count_follows_the_slot_array() {
+        assert_eq!(
+            core::mem::offset_of!(BookState, resting_count),
+            core::mem::size_of::<mgk_common::book::OrderBook>()
+                + MAX_RESTING_ORDERS * core::mem::size_of::<RestingOrder>()
+        );
+        assert_eq!(core::mem::offset_of!(BookState, resting_count), 3128 + 256 * 96);
+    }
+
     fn make_order(byte: u8, side: Side, price: i64, qty: u64) -> LimitOrder {
         let mut user_bytes = [0u8; 32];
         user_bytes[0] = byte;
