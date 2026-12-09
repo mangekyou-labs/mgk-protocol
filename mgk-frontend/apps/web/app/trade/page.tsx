@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import * as sdk from '@mgk/sdk';
@@ -373,6 +374,9 @@ export default function TradePage() {
       )}
       <StatusBar status={systemStatus}>
         <SystemStatus status={systemStatus} />
+        <Link href="/arena#how-to-enter" className="rounded px-1 text-text-muted hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent">
+          How to enter the Arena
+        </Link>
         <DemoNotice />
       </StatusBar>
     </PageFrame>
