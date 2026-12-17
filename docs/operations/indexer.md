@@ -26,6 +26,35 @@ and the replay cursor. The indexer serves those rows through existing endpoints
 and includes a fill in Arena source history once replay verifies its order ID
 and settlement block time.
 
+## Keep history without a disk (Litestream to R2)
+
+Render's free plan has no persistent disk, so every deploy or restart would
+otherwise replay from the start slot. `apps/indexer/scripts/start.sh` runs the
+indexer under [Litestream](https://litestream.io) when `LITESTREAM_R2_BUCKET` is
+set. It restores the database from Cloudflare R2 on boot if no local file
+exists, then streams changes back. Without that variable it runs plain
+`node dist/main.js`.
+
+The build runs `apps/indexer/scripts/install-litestream.sh`, which installs a
+pinned, checksum-verified Litestream binary to `apps/indexer/bin/`. The service
+needs `LITESTREAM_R2_BUCKET`, `LITESTREAM_R2_ACCOUNT_ID`,
+`LITESTREAM_R2_ACCESS_KEY_ID` and `LITESTREAM_R2_SECRET_ACCESS_KEY` (an R2 API
+token with Object Read & Write on that bucket only). The replica path is
+`indexer/<first 16 hex of the manifest's sha256>`, so a new deployment manifest
+starts a fresh replica instead of restoring history `store.ts` would refuse.
+
+`apps/indexer/litestream.yml` syncs every 5 minutes, compacts hourly and daily,
+and snapshots daily. These are far slower than Litestream's defaults because
+uploads count against Render's outbound bandwidth allowance and R2's free Class A
+operations. A crash loses at most one sync interval, which the indexer replays
+from its cursor. If the restore fails, the start script deletes any partial file
+and starts empty, falling back to a full replay rather than staying down.
+
+During a deploy, Render runs the old and new instances together for about a
+minute, so both briefly replicate to the same path. After a deploy, check the
+logs for Litestream sync errors. If they persist, the next restart still falls
+back to a full replay.
+
 ## Back up and restore Arena history
 
 Render's blueprint mounts `indexer-data` at `/var/data` and sets the production

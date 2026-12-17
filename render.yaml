@@ -2,7 +2,7 @@
 # https://render.com/docs/blueprint-spec
 #
 # Services:
-#   mgk-indexer  — read-only sync/API (Node 22, SQLite disk, no embedded writer)
+#   mgk-indexer  — read-only sync/API (Node 22, SQLite + Litestream→R2, no embedded writer)
 #   mgk-keeper   — batch lifecycle cranker (Node 22 background worker)
 #   mgk-oracle   — price oracle publisher (Node 22 background worker)
 #   mgk-maker    — protocol maker / liquidator of last resort (Node 22 worker)
@@ -27,21 +27,31 @@ services:
       - key: RPC_URL
         sync: false  # set in Render dashboard
       - key: DEPLOYMENT_MANIFEST
-        value: "../deployments/devnet.json"
+        value: "../../../deployments/devnet.json"
       - key: MONITORING_CONFIG
-        value: "../deployments/monitoring.json"
+        value: "../../../deployments/monitoring.json"
       - key: DB_PATH
         value: "/var/data/mgk-indexer.db"
       - key: PORT
         value: "4000"
       - key: LOG_LEVEL
         value: "info"
+      # Litestream replication to Cloudflare R2 (apps/indexer/litestream.yml).
+      - key: LITESTREAM_R2_BUCKET
+        sync: false
+      - key: LITESTREAM_R2_ACCOUNT_ID
+        sync: false
+      - key: LITESTREAM_R2_ACCESS_KEY_ID
+        sync: false
+      - key: LITESTREAM_R2_SECRET_ACCESS_KEY
+        sync: false
     disk:
       name: indexer-data
       mountPath: /var/data
       sizeGB: 1
-    buildCommand: cd mgk-frontend && pnpm install --filter indexer... --frozen-lockfile && pnpm -F @mgk/sdk build && pnpm -F indexer build
-    startCommand: cd mgk-frontend && node apps/indexer/dist/main.js
+    buildCommand: cd mgk-frontend && pnpm install --filter indexer... --frozen-lockfile && pnpm -F @mgk/sdk build && pnpm -F indexer build && apps/indexer/scripts/install-litestream.sh
+    # Restores history from R2 and streams it back when LITESTREAM_R2_BUCKET is set.
+    startCommand: mgk-frontend/apps/indexer/scripts/start.sh
 
   # -----------------------------------------------------------------------
   # Keeper — batch lifecycle background worker (no HTTP server)

@@ -1,2 +1,5 @@
 dist/
 *.tsbuildinfo
+
+# Litestream binary installed at build time
+bin/
