@@ -4,6 +4,7 @@ const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { Connection, Keypair } = require("@solana/web3.js");
+const { installTrafficMeter } = require("./traffic-meter");
 const { loadManifest } = require("../mgk-frontend/packages/layout/manifest");
 const { createMakerWorker, INTERVAL_MS } = require("./maker-worker");
 const { createHealthState, markCycle, markError, startHealthServer } = require("./health-server");
@@ -70,7 +71,10 @@ async function main() {
   const worker = await createMakerWorker({
     manifest,
     payer,
-    connection: new Connection(process.env.RPC_URL, "confirmed"),
+    connection: new Connection(process.env.RPC_URL, {
+      commitment: "confirmed",
+      ...installTrafficMeter("maker", process.env),
+    }),
     feeFloorLamports: BigInt(monitoring.feeFloorLamports),
   });
   const health = createHealthState("maker");
