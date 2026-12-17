@@ -1,0 +1,29 @@
+# Streams the indexer's SQLite history to Cloudflare R2 so a Render free-tier
+# restart (no persistent disk) restores it instead of replaying from the
+# manifest start slot. Used by scripts/start.sh; env vars expand at load.
+#
+# Uploads count against Render's 5 GB/month outbound allowance and R2's 1M
+# Class A operations/month, so syncs and compactions run far less often than
+# Litestream's defaults (1s sync; 30s/5m/1h levels). A crash loses at most
+# one sync interval, which the syncer replays from processedThroughSlot.
+shutdown-sync-timeout: 15s # Render SIGKILLs 30s after SIGTERM
+
+levels:
+  - interval: 1h
+  - interval: 24h
+
+snapshot:
+  interval: 24h
+  retention: 72h
+
+dbs:
+  - path: ${DB_PATH}
+    replica:
+      type: s3
+      bucket: ${LITESTREAM_R2_BUCKET}
+      path: ${LITESTREAM_REPLICA_PATH}
+      endpoint: ${LITESTREAM_R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+      region: auto
+      access-key-id: ${LITESTREAM_R2_ACCESS_KEY_ID}
+      secret-access-key: ${LITESTREAM_R2_SECRET_ACCESS_KEY}
+      sync-interval: 5m
