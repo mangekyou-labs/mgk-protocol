@@ -4,6 +4,7 @@ const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { Connection, Keypair } = require("@solana/web3.js");
+const { installTrafficMeter } = require("./traffic-meter");
 const { loadManifest } = require("../mgk-frontend/packages/layout/manifest");
 const { createOracleWorker, INTERVAL_MS } = require("./oracle-worker");
 const { createHealthState, markCycle, markError, startHealthServer } = require("./health-server");
@@ -52,7 +53,10 @@ async function main() {
   const authority = Keypair.fromSecretKey(
     Uint8Array.from(JSON.parse(readFileSync(keyPath, "utf8"))),
   );
-  const connection = new Connection(process.env.RPC_URL, "confirmed");
+  const connection = new Connection(process.env.RPC_URL, {
+    commitment: "confirmed",
+    ...installTrafficMeter("oracle", process.env),
+  });
   const worker = await createOracleWorker({
     manifest,
     authority,
